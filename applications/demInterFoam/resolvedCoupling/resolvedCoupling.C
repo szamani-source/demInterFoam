@@ -7,6 +7,7 @@
 #include "fvcDiv.H"
 #include "fvcFlux.H"
 #include "fvmLaplacian.H"
+#include "fvmSup.H"
 #include "zeroGradientFvPatchFields.H"
 #include "fixedValueFvPatchFields.H"
 #include "OFstream.H"
@@ -46,6 +47,38 @@ Foam::resolvedCoupling::resolvedCoupling
     nSample_(dict_.getOrDefault<label>("nSample", 5)),
     nExtrapolation_(dict_.getOrDefault<label>("nExtrapolation", 2)),
     project_(dict_.getOrDefault<bool>("projection", true)),
+    mode_(dict_.getOrDefault<word>("forcing", "directForcing")),
+    penalization_(mode_ == "penalization"),
+    directForcing_(mode_ == "directForcing"),
+    fIB_
+    (
+        IOobject
+        (
+            "fIB",
+            mesh.time().timeName(),
+            mesh,
+            IOobject::NO_READ,
+            IOobject::NO_WRITE
+        ),
+        mesh,
+        dimensionedVector(dimForce/dimVolume, Zero),
+        fvPatchFieldBase::zeroGradientType()
+    ),
+    beta_(dict_.getOrDefault<scalar>("beta", 1000)),
+    Ut_
+    (
+        IOobject
+        (
+            "Ut",
+            mesh.time().timeName(),
+            mesh,
+            IOobject::NO_READ,
+            IOobject::NO_WRITE
+        ),
+        mesh,
+        dimensionedVector(dimVelocity, Zero),
+        fvPatchFieldBase::zeroGradientType()
+    ),
     sigma_
     (
         IOdictionary
@@ -329,8 +362,56 @@ void Foam::resolvedCoupling::updateSolidFraction()
         }
     }
 
+    // Rigid-body target velocity
+    vectorField& Ut = Ut_.primitiveFieldRef();
+    Ut = Zero;
+    forAll(C, celli)
+    {
+        const label k = owner_[celli];
+        if (k >= 0 && lam[celli] > 0)
+        {
+            const vector r(C[celli] - particles_[k].x);
+            Ut[celli] = particles_[k].U + (particles_[k].omega ^ r);
+        }
+    }
+
     lambda_.correctBoundaryConditions();
     nSolid_.correctBoundaryConditions();
+    Ut_.correctBoundaryConditions();
+}
+
+
+Foam::tmp<Foam::volVectorField>
+Foam::resolvedCoupling::directForcing(const volVectorField& U)
+{
+    const dimensionedScalar rDt
+    (
+        "rDt", dimless/dimTime, 1.0/mesh_.time().deltaTValue()
+    );
+    fIB_ = lambda_*rho_*rDt*(Ut_ - U);
+    fIB_.correctBoundaryConditions();
+    return tmp<volVectorField>::New("fIBsrc", fIB_);
+}
+
+
+Foam::tmp<Foam::fvVectorMatrix>
+Foam::resolvedCoupling::ibSource(volVectorField& U) const
+{
+    auto tS = tmp<fvVectorMatrix>::New(U, dimForce);
+    if (!penalization_)
+    {
+        return tS;
+    }
+
+    const dimensionedScalar rDt
+    (
+        "rDt", dimless/dimTime, 1.0/mesh_.time().deltaTValue()
+    );
+    const volScalarField coeff(beta_*lambda_*rho_*rDt);
+
+    tS.ref() += fvm::Sp(coeff, U);
+    tS.ref() -= coeff*Ut_;
+    return tS;
 }
 
 
@@ -460,17 +541,35 @@ void Foam::resolvedCoupling::correctVelocity
         const vector Ut(pk.U + (pk.omega ^ r));
         const scalar mc = l*rho[celli]*V[celli];
 
-        const vector f(mc*(Uc[celli] - Ut)/dt);
+        // Force exerted by the particle on the fluid is +fIB V; the
+        // reaction on the particle is its negative
+        vector f;
+        if (directForcing_)
+        {
+            f = -fIB_[celli]*V[celli];
+        }
+        else
+        {
+            const scalar fac = penalization_ ? beta_ : 1.0;
+            f = fac*mc*(Uc[celli] - Ut)/dt;
+        }
         Fibm[k] += f;
         Tibm[k] += (r ^ f);
 
         Fb[k] -= mc*g;
         Tb[k] -= (r ^ (mc*g));
 
-        M[k] += mc*Ut;
-        L[k] += (r ^ (mc*Ut));
+        // Internal fluid momentum: actual fluid velocity in penalization
+        // mode (Kempe & Froehlich 2012), the imposed velocity otherwise
+        const vector Ui(penalization_ ? Uc[celli] : Ut);
+        if (directForcing_) {}
+        M[k] += mc*Ui;
+        L[k] += (r ^ (mc*Ui));
 
-        Uc[celli] = (1 - l)*Uc[celli] + l*Ut;
+        if (mode_ == "explicitPost")
+        {
+            Uc[celli] = (1 - l)*Uc[celli] + l*Ut;
+        }
     }
 
     U.correctBoundaryConditions();
@@ -521,9 +620,12 @@ void Foam::resolvedCoupling::correctVelocity
     angMomInt0_ = L;
     haveMomInt0_ = true;
 
-    // Projection: restore a divergence-free flux after the forcing
-    phi = fvc::flux(U);
-    if (project_)
+    // Projection (explicit mode only): restore a divergence-free flux
+    if (mode_ == "explicitPost")
+    {
+        phi = fvc::flux(U);
+    }
+    if (mode_ == "explicitPost" && project_)
     {
         phiIB_.storePrevIter();
         fvScalarMatrix phiIBEqn

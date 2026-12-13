@@ -72,8 +72,28 @@ private:
     //- Number of alpha extrapolation passes
     label nExtrapolation_;
 
-    //- Apply the projection after the forcing
+    //- Apply the projection after the forcing (explicit mode only)
     bool project_;
+
+    //- Coupling mode:
+    //  directForcing : explicit IB force f = lambda rho (Ut - U~)/dt added
+    //                  to the momentum equation after the predictor and
+    //                  BEFORE the density-weighted pressure equation, so
+    //                  div(U) = 0 is enforced by interFoam's own p_rgh solve
+    //  penalization  : implicit Brinkman penalization (experimental)
+    //  explicitPost  : forcing + unweighted projection after PIMPLE (v0.1)
+    word mode_;
+    bool penalization_;
+    bool directForcing_;
+
+    //- Stored IB force density from the last directForcing call
+    volVectorField fIB_;
+
+    //- Penalty factor beta: source = beta*lambda*rho/dt*(Ut - U)
+    scalar beta_;
+
+    //- Rigid-body target velocity in particle cells
+    volVectorField Ut_;
 
     //- Surface tension coefficient (constant)
     scalar sigma_;
@@ -185,6 +205,18 @@ public:
             List<vector>& F,
             List<vector>& T
         ) const;
+
+        //- Direct forcing: compute (and store) f = lambda rho (Ut - U)/dt
+        //  from the predicted velocity U
+        tmp<volVectorField> directForcing(const volVectorField& U);
+
+        bool useDirectForcing() const
+        {
+            return directForcing_;
+        }
+
+        //- Implicit penalization source for the momentum equation
+        tmp<fvVectorMatrix> ibSource(volVectorField& U) const;
 
         //- Largest time step allowed by the particle Courant number
         scalar maxDeltaT() const;
