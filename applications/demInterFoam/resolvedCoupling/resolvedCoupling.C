@@ -101,6 +101,8 @@ Foam::resolvedCoupling::resolvedCoupling
     ),
     correctNormal_(dict_.getOrDefault<bool>("correctNormal", true)),
     bandWidth_(dict_.getOrDefault<scalar>("bandWidth", 1.5)),
+    surfaceFacesOnly_(dict_.getOrDefault<bool>("surfaceFacesOnly", false)),
+    zeroCSFInSolid_(dict_.getOrDefault<bool>("zeroCSFInSolid", false)),
     contactLine_(dict_.getOrDefault<bool>("contactLineForce", true)),
     nPhi_(dict_.getOrDefault<label>("nPhi", 64)),
     nTheta_(dict_.getOrDefault<label>("nTheta", 64)),
@@ -802,6 +804,20 @@ Foam::resolvedCoupling::surfaceTensionForce
                 continue;
             }
 
+            if (surfaceFacesOnly_)
+            {
+                if (facei >= mesh_.nInternalFaces())
+                {
+                    continue;
+                }
+                const scalar lo = lambda_[own];
+                const scalar ln = lambda_[mesh_.neighbour()[facei]];
+                if ((lo >= 0.5) == (ln >= 0.5))
+                {
+                    continue;
+                }
+            }
+
             const vector dr(Cf[facei] - particles_[kBest].x);
 
             // Wetting condition on the fluid side only
@@ -831,7 +847,7 @@ Foam::resolvedCoupling::surfaceTensionForce
 
     alphaPtr_ = &alpha1;
 
-    if (contactLine_)
+    if (contactLine_ || zeroCSFInSolid_)
     {
         // No surface tension on the fictitious fluid inside the particles:
         // the capillary force is applied through the contact line instead

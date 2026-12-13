@@ -110,6 +110,14 @@ private:
     //- Half-width of the normal-correction band [cell sizes]
     scalar bandWidth_;
 
+    //- Apply the normal correction only on the faces that separate solid
+    //  (lambda >= 0.5) from fluid cells: staircase analogue of the
+    //  constantAlphaContactAngle wall condition
+    bool surfaceFacesOnly_;
+
+    //- Remove the CSF force on faces inside the particle (lambda_f > 0.5)
+    bool zeroCSFInSolid_;
+
     //- Use the contact-line capillary force (else CSF inside the solid)
     bool contactLine_;
 
