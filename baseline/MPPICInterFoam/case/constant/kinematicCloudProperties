@@ -1,0 +1,60 @@
+FoamFile { version 2.0; format ascii; class dictionary; object kinematicCloudProperties; }
+solution
+{
+    active          true;
+    coupled         COUPLED;
+    transient       yes;
+    cellValueSourceCorrection no;
+    maxCo           0.3;
+    interpolationSchemes { rho cell; U cellPoint; mu cell; DUcDt cell; }
+    averagingMethod dual;
+    integrationSchemes { U Euler; }
+    sourceTerms { schemes { U semiImplicit 1; } }
+}
+constantProperties
+{
+    rho0            RHOP;
+    alphaMax        0.99;
+}
+subModels
+{
+    particleForces
+    {
+        sphereDrag;
+        gravity;
+        virtualMass { Cvm 0.5; }
+    }
+    injectionModels
+    {
+        model1
+        {
+            type            manualInjection;
+            massTotal       0;
+            parcelBasisType fixed;
+            nParticle       1;
+            SOI             0;
+            positionsFile   "kinematicCloudPositions";
+            U0              (0 0 -VEL);
+            sizeDistribution { type fixedValue; fixedValueDistribution { value 0.005; } }
+        }
+    }
+    dispersionModel none;
+    patchInteractionModel localInteraction;
+    localInteractionCoeffs
+    {
+        patches
+        (
+            walls      { type rebound; e 0.5; mu 0.1; }
+            bottom     { type stick; }
+            atmosphere { type escape; }
+        );
+    }
+    heatTransferModel none;
+    surfaceFilmModel none;
+    packingModel none;
+    dampingModel none;
+    isotropyModel none;
+    stochasticCollisionModel none;
+    radiation off;
+}
+cloudFunctions {}

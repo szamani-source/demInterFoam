@@ -1,0 +1,20 @@
+FoamFile { version 2.0; format ascii; class dictionary; object controlDict; }
+application     MPPICInterFoam;
+startFrom       startTime;
+startTime       0;
+stopAt          endTime;
+endTime         ENDTIME;
+deltaT          1e-5;
+writeControl    adjustable;
+writeInterval   0.02;
+purgeWrite      0;
+writeFormat     binary;
+writePrecision  8;
+writeCompression off;
+timeFormat      general;
+timePrecision   8;
+runTimeModifiable no;
+adjustTimeStep  yes;
+maxCo           0.5;
+maxAlphaCo      0.5;
+maxDeltaT       DTMAX;

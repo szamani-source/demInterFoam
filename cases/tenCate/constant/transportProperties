@@ -1,0 +1,5 @@
+FoamFile { version 2.0; format ascii; class dictionary; object transportProperties; }
+phases (water air);
+water { transportModel Newtonian; nu NU; rho RHOF; }
+air   { transportModel Newtonian; nu NU; rho RHOF; }
+sigma 0;

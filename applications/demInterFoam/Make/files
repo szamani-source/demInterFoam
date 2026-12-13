@@ -1,0 +1,5 @@
+resolvedCoupling/resolvedCoupling.C
+sphereContact/makeSphereContact.C
+demInterFoam.C
+
+EXE = $(FOAM_USER_APPBIN)/demInterFoam
