@@ -111,6 +111,8 @@ Foam::resolvedCoupling::resolvedCoupling
     alphaPtr_(nullptr),
     curvatureModel_(dict_.getOrDefault<word>("curvature", "csf")),
     contactGhost_(dict_.getOrDefault<bool>("contactGhost", true)),
+    fixedParticles_(dict_.getOrDefault<bool>("fixedParticles", false)),
+    clSampleOffset_(dict_.getOrDefault<scalar>("contactLineSampleOffset", 1.0)),
     KfPtr_(nullptr),
     KfTimeIndex_(-1),
     Kc_
@@ -299,6 +301,23 @@ void Foam::resolvedCoupling::moveParticles()
 
     // Full hydrodynamic + gravity kick, then the DEM leapfrog (contacts).
     // Keeps the stored particle velocity consistent at rest on a wall.
+    if (fixedParticles_)
+    {
+        // Held in place: forces are still computed and logged. evolve() is
+        // still called so that the injection model creates the parcels.
+        auto hold = [&]()
+        {
+            for (auto& p : cloud_)
+            {
+                p.U() = Zero;
+                p.angularMomentum() = Zero;
+            }
+        };
+        hold();
+        cloud_.evolve();
+        hold();
+        return;
+    }
     impulse(1.0);
     cloud_.evolve();
 }
@@ -695,6 +714,54 @@ void Foam::resolvedCoupling::correctVelocity
         contactLineForce(*alphaPtr_, Fcl, Tcl);
     }
 
+    // Diagnostics: pressure integrated over a sphere half a cell outside the
+    // surface, and the contact-line force (always computed, for the log)
+    List<vector> Fps(np, Zero);
+    List<vector> FclD(Fcl), TclD(Tcl);
+    if (alphaPtr_)
+    {
+        if (!contactLine_)
+        {
+            contactLineForce(*alphaPtr_, FclD, TclD);
+        }
+        interpolationCellPoint<scalar> pI(p_rgh);
+        const scalar pi = constant::mathematical::pi;
+        forAll(particles_, k)
+        {
+            const particleInfo& pk = particles_[k];
+            const label c0 = mesh_.findCell(pk.x);
+            scalar h = hMin_;
+            if (c0 >= 0) h = 2*cellRadius_[c0]/Foam::sqrt(3.0);
+            reduce(h, minOp<scalar>());
+            const scalar rS = 0.5*pk.d + 0.5*h;
+            vector Fk(Zero);
+            for (label i = 0; i < nPhi_; ++i)
+            {
+                const scalar ph = (i + 0.5)*2*pi/nPhi_;
+                for (label j = 0; j < nTheta_; ++j)
+                {
+                    const scalar th = (j + 0.5)*pi/nTheta_;
+                    const vector n
+                    (
+                        Foam::sin(th)*Foam::cos(ph),
+                        Foam::sin(th)*Foam::sin(ph),
+                        Foam::cos(th)
+                    );
+                    const point s(pk.x + rS*n);
+                    const label ci = mesh_.findCell(s);
+                    if (ci >= 0)
+                    {
+                        const scalar dA =
+                            sqr(rS)*Foam::sin(th)*(pi/nTheta_)*(2*pi/nPhi_);
+                        Fk -= pI.interpolate(s, ci)*n*dA;
+                    }
+                }
+            }
+            reduce(Fk, sumOp<vector>());
+            Fps[k] = Fk;
+        }
+    }
+
     force_.setSize(np);
     torque_.setSize(np);
     forceIndex_.clear();
@@ -746,7 +813,8 @@ void Foam::resolvedCoupling::correctVelocity
         );
         osPtr()
             << "# t procId id x y z Ux Uy Uz Fx Fy Fz "
-            << "FibmZ FbuoyZ FinertZ Tx Ty Tz wx wy wz FclZ" << nl;
+            << "FibmZ FbuoyZ FinertZ Tx Ty Tz wx wy wz FclZ FpSurfZ FclDiagZ"
+            << nl;
     }
     if (Pstream::master())
     {
@@ -763,7 +831,8 @@ void Foam::resolvedCoupling::correctVelocity
                 << ' ' << torque_[k].x() << ' ' << torque_[k].y()
                 << ' ' << torque_[k].z()
                 << ' ' << pk.omega.x() << ' ' << pk.omega.y()
-                << ' ' << pk.omega.z() << ' ' << Fcl[k].z() << nl;
+                << ' ' << pk.omega.z() << ' ' << Fcl[k].z()
+                << ' ' << Fps[k].z() << ' ' << FclD[k].z() << nl;
         }
         os.flush();
     }
@@ -1215,7 +1284,7 @@ void Foam::resolvedCoupling::contactLineForce
             h = 2*cellRadius_[cNear]/Foam::sqrt(3.0);
         }
         reduce(h, minOp<scalar>());
-        const scalar rS = R + 0.5*h;
+        const scalar rS = R + clSampleOffset_*h;
 
         const label nS = nPhi_*(nTheta_ + 1);
         scalarField aS(nS, -GREAT);
@@ -1261,25 +1330,44 @@ void Foam::resolvedCoupling::contactLineForce
                 }
 
                 const scalar f = (0.5 - a0)/(a1 - a0);
-                const scalar th = (j + f)*dTh;
-                const vector n(normal(th, ph));
-                const vector g((1 - f)*gS[i0] + f*gS[i1]);
-                const scalar mg = mag(g);
-                if (mg < VSMALL)
-                {
-                    continue;
-                }
-                const vector m(g/mg);
+                const scalar thS = (j + f)*dTh;
 
-                // nu: in the interface, normal to the contact line, pointing
-                // away from the particle
-                vector nu(n - (n & m)*m);
-                const scalar mnu = mag(nu);
-                if (mnu < SMALL)
-                {
-                    continue;
-                }
-                nu /= mnu;
+                // The crossing is found on the sampling sphere rS = R + off*h.
+                // Walk back along the wetting interface to the surface:
+                // s = c + L nu, L = (rS - R)/sin(theta), which shifts the polar
+                // angle by L cos(theta)/Rm towards the liquid side.
+                const scalar sgn = (a1 > a0 ? 1.0 : -1.0);
+                const scalar L =
+                    (rS - R)/max(Foam::sin(theta_), scalar(0.2));
+                const scalar th = min
+                (
+                    max
+                    (
+                        thS - sgn*L*Foam::cos(theta_)/(0.5*(R + rS)),
+                        scalar(0)
+                    ),
+                    pi
+                );
+                const vector n(normal(th, ph));
+
+                // nu: in the liquid-gas interface, normal to the contact line,
+                // pointing away from the particle. The wetting condition is
+                // imposed on the fluid interface (ghost points), so nu is
+                // taken at the prescribed angle: nu = sin(theta) n + cos(theta) t,
+                // t the surface tangent normal to the contact line, pointing
+                // towards the liquid. (The alpha gradient sampled near the
+                // surface mixes in the virtual interface inside the solid.)
+                const vector eTh
+                (
+                    Foam::cos(th)*Foam::cos(ph),
+                    Foam::cos(th)*Foam::sin(ph),
+                    -Foam::sin(th)
+                );
+                const vector t(sgn*eTh);
+                const vector nu
+                (
+                    Foam::sin(theta_)*n + Foam::cos(theta_)*t
+                );
 
                 const scalar dl = R*Foam::sin(th)*dPhi;
                 const vector dF(sigma_*nu*dl);

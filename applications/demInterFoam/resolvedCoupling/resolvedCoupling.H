@@ -135,6 +135,12 @@ private:
     //- Add contact-angle ghost points to the paraboloid fit near particles
     bool contactGhost_;
 
+    //- Hold the particles in place (forces still computed)
+    bool fixedParticles_;
+
+    //- Contact-line sampling radius R + offset*h
+    scalar clSampleOffset_;
+
     //- Cached face curvature for the paraboloid model and its time index
     mutable autoPtr<surfaceScalarField> KfPtr_;
     mutable label KfTimeIndex_;
