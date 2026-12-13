@@ -75,6 +75,25 @@ private:
     //- Apply the projection after the forcing
     bool project_;
 
+    //- Surface tension coefficient (constant)
+    scalar sigma_;
+
+    //- Correct the interface normal near particle surfaces
+    bool correctNormal_;
+
+    //- Half-width of the normal-correction band [cell sizes]
+    scalar bandWidth_;
+
+    //- Use the contact-line capillary force (else CSF inside the solid)
+    bool contactLine_;
+
+    //- Sphere surface sampling for the contact line (azimuth, polar)
+    label nPhi_;
+    label nTheta_;
+
+    //- Alpha field pointer (set by surfaceTensionForce for correctVelocity)
+    mutable const volScalarField* alphaPtr_;
+
     //- Maximum particle Courant number (particle travel / cell size)
     scalar maxParticleCo_;
 
@@ -149,6 +168,23 @@ public:
             surfaceScalarField& phi,
             volScalarField& p_rgh
         );
+
+        //- Surface-tension face force (sigma K snGrad(alpha)) with the
+        //  interface normal corrected to the contact angle on faces next
+        //  to the particle surfaces. Replaces mixture.surfaceTensionForce().
+        tmp<surfaceScalarField> surfaceTensionForce
+        (
+            const volScalarField& alpha1
+        ) const;
+
+        //- Capillary force and torque on each particle from the contact
+        //  line found on the sphere surface: F = sigma * sum(nu dl)
+        void contactLineForce
+        (
+            const volScalarField& alpha1,
+            List<vector>& F,
+            List<vector>& T
+        ) const;
 
         //- Largest time step allowed by the particle Courant number
         scalar maxDeltaT() const;

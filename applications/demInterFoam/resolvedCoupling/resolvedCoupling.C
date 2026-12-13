@@ -12,6 +12,7 @@
 #include "OFstream.H"
 #include "mathematicalConstants.H"
 #include "unitConversion.H"
+#include "interpolationCellPoint.H"
 
 // * * * * * * * * * * * * * * * * Constructor * * * * * * * * * * * * * * * //
 
@@ -45,6 +46,27 @@ Foam::resolvedCoupling::resolvedCoupling
     nSample_(dict_.getOrDefault<label>("nSample", 5)),
     nExtrapolation_(dict_.getOrDefault<label>("nExtrapolation", 2)),
     project_(dict_.getOrDefault<bool>("projection", true)),
+    sigma_
+    (
+        IOdictionary
+        (
+            IOobject
+            (
+                "transportProperties",
+                mesh.time().constant(),
+                mesh,
+                IOobject::MUST_READ,
+                IOobject::NO_WRITE,
+                IOobject::NO_REGISTER
+            )
+        ).get<scalar>("sigma")
+    ),
+    correctNormal_(dict_.getOrDefault<bool>("correctNormal", true)),
+    bandWidth_(dict_.getOrDefault<scalar>("bandWidth", 1.5)),
+    contactLine_(dict_.getOrDefault<bool>("contactLineForce", true)),
+    nPhi_(dict_.getOrDefault<label>("nPhi", 64)),
+    nTheta_(dict_.getOrDefault<label>("nTheta", 64)),
+    alphaPtr_(nullptr),
     maxParticleCo_(dict_.getOrDefault<scalar>("maxParticleCo", 0.2)),
     hMin_(GREAT),
     lambda_
@@ -480,13 +502,19 @@ void Foam::resolvedCoupling::correctVelocity
         }
     }
 
+    List<vector> Fcl(np, Zero), Tcl(np, Zero);
+    if (contactLine_ && alphaPtr_)
+    {
+        contactLineForce(*alphaPtr_, Fcl, Tcl);
+    }
+
     force_.setSize(np);
     torque_.setSize(np);
     forceIndex_.clear();
     forAll(particles_, k)
     {
-        force_[k] = Fibm[k] + Fb[k] + Fin[k];
-        torque_[k] = Tibm[k] + Tb[k] + Tin[k];
+        force_[k] = Fibm[k] + Fb[k] + Fin[k] + Fcl[k];
+        torque_[k] = Tibm[k] + Tb[k] + Tin[k] + Tcl[k];
         forceIndex_.set(key(particles_[k].procId, particles_[k].id), k);
     }
     momInt0_ = M;
@@ -528,7 +556,7 @@ void Foam::resolvedCoupling::correctVelocity
         );
         osPtr()
             << "# t procId id x y z Ux Uy Uz Fx Fy Fz "
-            << "FibmZ FbuoyZ FinertZ Tx Ty Tz wx wy wz" << nl;
+            << "FibmZ FbuoyZ FinertZ Tx Ty Tz wx wy wz FclZ" << nl;
     }
     if (Pstream::master())
     {
@@ -545,9 +573,233 @@ void Foam::resolvedCoupling::correctVelocity
                 << ' ' << torque_[k].x() << ' ' << torque_[k].y()
                 << ' ' << torque_[k].z()
                 << ' ' << pk.omega.x() << ' ' << pk.omega.y()
-                << ' ' << pk.omega.z() << nl;
+                << ' ' << pk.omega.z() << ' ' << Fcl[k].z() << nl;
         }
         os.flush();
+    }
+}
+
+
+Foam::tmp<Foam::surfaceScalarField>
+Foam::resolvedCoupling::surfaceTensionForce
+(
+    const volScalarField& alpha1
+) const
+{
+    const surfaceVectorField& Sf = mesh_.Sf();
+    const dimensionedScalar deltaN
+    (
+        "deltaN",
+        dimless/dimLength,
+        1e-8/Foam::cbrt(gAverage(mesh_.V().field()))
+    );
+
+    const volVectorField gradAlpha(fvc::grad(alpha1, "nHat"));
+    const surfaceVectorField gradAlphaf(fvc::interpolate(gradAlpha));
+    surfaceVectorField nHatfv(gradAlphaf/(mag(gradAlphaf) + deltaN));
+
+    if (correctNormal_ && particles_.size())
+    {
+        // Contact angle through the liquid (alpha1 = 1):
+        //   m = -cos(theta) n_s + sin(theta) t,
+        // n_s the outward particle normal, t the unit tangential part of the
+        // current interface normal (pointing towards the liquid)
+        const scalar sinT = Foam::sin(theta_);
+        const scalar cosT = Foam::cos(theta_);
+        const vectorField& Cf = mesh_.Cf().primitiveField();
+        vectorField& nf = nHatfv.primitiveFieldRef();
+        const scalarField& magGrad = mag(gradAlphaf)().primitiveField();
+
+        forAll(Cf, facei)
+        {
+            // Nearest particle surface
+            scalar best = GREAT;
+            label kBest = -1;
+            forAll(particles_, k)
+            {
+                const scalar s =
+                    mag(mag(Cf[facei] - particles_[k].x) - 0.5*particles_[k].d);
+                if (s < best)
+                {
+                    best = s;
+                    kBest = k;
+                }
+            }
+
+            const label own = mesh_.owner()[facei];
+            const scalar h = 2*cellRadius_[own]/Foam::sqrt(3.0);
+
+            if (kBest < 0 || best > bandWidth_*h || magGrad[facei] < 0.01/h)
+            {
+                continue;
+            }
+
+            const vector dr(Cf[facei] - particles_[kBest].x);
+
+            // Wetting condition on the fluid side only
+            if (contactLine_ && mag(dr) < 0.5*particles_[kBest].d)
+            {
+                continue;
+            }
+            const vector n(dr/(mag(dr) + VSMALL));
+            const vector m(nf[facei]);
+            const vector mt(m - (m & n)*n);
+            if (mag(mt) < 1e-6)
+            {
+                continue;
+            }
+            nf[facei] = -cosT*n + sinT*mt/mag(mt);
+        }
+    }
+
+    const surfaceScalarField nHatf(nHatfv & Sf);
+    const volScalarField K(-fvc::div(nHatf));
+
+    tmp<surfaceScalarField> tF
+    (
+        dimensionedScalar("sigma", dimMass/sqr(dimTime), sigma_)
+       *fvc::interpolate(K)*fvc::snGrad(alpha1)
+    );
+
+    alphaPtr_ = &alpha1;
+
+    if (contactLine_)
+    {
+        // No surface tension on the fictitious fluid inside the particles:
+        // the capillary force is applied through the contact line instead
+        const surfaceScalarField lamf(fvc::interpolate(lambda_));
+        tF.ref() *= pos(0.5 - lamf);
+    }
+
+    return tF;
+}
+
+
+void Foam::resolvedCoupling::contactLineForce
+(
+    const volScalarField& alpha1,
+    List<vector>& F,
+    List<vector>& T
+) const
+{
+    const label np = particles_.size();
+    F.setSize(np, Zero);
+    T.setSize(np, Zero);
+    F = Zero;
+    T = Zero;
+
+    if (!np)
+    {
+        return;
+    }
+
+    const volVectorField gradAlpha(fvc::grad(alpha1));
+    interpolationCellPoint<scalar> aI(alpha1);
+    interpolationCellPoint<vector> gI(gradAlpha);
+
+    const scalar pi = constant::mathematical::pi;
+    const scalar dPhi = 2*pi/nPhi_;
+    const scalar dTh = pi/nTheta_;
+
+    forAll(particles_, k)
+    {
+        const particleInfo& pk = particles_[k];
+        const scalar R = 0.5*pk.d;
+
+        // Surface normals at the sample points (polar axis = z)
+        auto normal = [](scalar th, scalar ph)
+        {
+            return vector
+            (
+                Foam::sin(th)*Foam::cos(ph),
+                Foam::sin(th)*Foam::sin(ph),
+                Foam::cos(th)
+            );
+        };
+
+        // Sample alpha just outside the surface (half a cell)
+        const label cNear = mesh_.findCell(pk.x);
+        scalar h = hMin_;
+        if (cNear >= 0)
+        {
+            h = 2*cellRadius_[cNear]/Foam::sqrt(3.0);
+        }
+        reduce(h, minOp<scalar>());
+        const scalar rS = R + 0.5*h;
+
+        const label nS = nPhi_*(nTheta_ + 1);
+        scalarField aS(nS, -GREAT);
+        List<vector> gS(nS, vector(-GREAT, -GREAT, -GREAT));
+
+        for (label i = 0; i < nPhi_; ++i)
+        {
+            const scalar ph = (i + 0.5)*dPhi;
+            for (label j = 0; j <= nTheta_; ++j)
+            {
+                const scalar th = j*dTh;
+                const point s(pk.x + rS*normal(th, ph));
+                const label celli = mesh_.findCell(s);
+                if (celli >= 0)
+                {
+                    const label idx = i*(nTheta_ + 1) + j;
+                    aS[idx] = aI.interpolate(s, celli);
+                    gS[idx] = gI.interpolate(s, celli);
+                }
+            }
+        }
+
+        Pstream::listReduce(aS, maxOp<scalar>());
+        Pstream::listReduce(gS, maxOp<vector>());
+
+        vector Fk(Zero), Tk(Zero);
+
+        for (label i = 0; i < nPhi_; ++i)
+        {
+            const scalar ph = (i + 0.5)*dPhi;
+            for (label j = 0; j < nTheta_; ++j)
+            {
+                const label i0 = i*(nTheta_ + 1) + j;
+                const label i1 = i0 + 1;
+                const scalar a0 = aS[i0], a1 = aS[i1];
+                if (a0 < -1 || a1 < -1)
+                {
+                    continue;   // outside the domain
+                }
+                if ((a0 - 0.5)*(a1 - 0.5) >= 0)
+                {
+                    continue;
+                }
+
+                const scalar f = (0.5 - a0)/(a1 - a0);
+                const scalar th = (j + f)*dTh;
+                const vector n(normal(th, ph));
+                const vector g((1 - f)*gS[i0] + f*gS[i1]);
+                const scalar mg = mag(g);
+                if (mg < VSMALL)
+                {
+                    continue;
+                }
+                const vector m(g/mg);
+
+                // nu: in the interface, normal to the contact line, pointing
+                // away from the particle
+                vector nu(n - (n & m)*m);
+                const scalar mnu = mag(nu);
+                if (mnu < SMALL)
+                {
+                    continue;
+                }
+                nu /= mnu;
+
+                const scalar dl = R*Foam::sin(th)*dPhi;
+                const vector dF(sigma_*nu*dl);
+                Fk += dF;
+                Tk += ((R*n) ^ dF);
+            }
+        }
+
+        F[k] = Fk;
+        T[k] = Tk;
     }
 }
 
