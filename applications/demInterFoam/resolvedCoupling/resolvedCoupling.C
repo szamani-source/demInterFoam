@@ -110,6 +110,7 @@ Foam::resolvedCoupling::resolvedCoupling
     nTheta_(dict_.getOrDefault<label>("nTheta", 64)),
     alphaPtr_(nullptr),
     curvatureModel_(dict_.getOrDefault<word>("curvature", "csf")),
+    contactGhost_(dict_.getOrDefault<bool>("contactGhost", true)),
     KfPtr_(nullptr),
     KfTimeIndex_(-1),
     Kc_
@@ -812,9 +813,13 @@ void Foam::resolvedCoupling::paraboloidCurvature
     DynamicList<label> stencil;
     labelHashSet seen;
 
+    const scalarField& lam = lambda_.primitiveField();
+    const scalar sinT = Foam::sin(theta_);
+    const scalar cosT = Foam::cos(theta_);
+
     forAll(isIface, celli)
     {
-        if (!isIface[celli] || mag(fn[celli]) < VSMALL)
+        if (!isIface[celli] || mag(fn[celli]) < VSMALL || lam[celli] >= 0.5)
         {
             continue;
         }
@@ -854,17 +859,69 @@ void Foam::resolvedCoupling::paraboloidCurvature
         SquareMatrix<scalar> A(5, Zero);
         scalarField b(5, Zero);
         label nPts = 0;
+        // Fit points: facet centres of fluid interface cells, plus the
+        // contact-angle ghost points near particles
+        DynamicList<point> pts;
+        DynamicList<scalar> wts;
         for (const label cj : stencil)
         {
-            if (!isIface[cj] || mag(fn[cj]) < VSMALL)
+            if (!isIface[cj] || mag(fn[cj]) < VSMALL || lam[cj] >= 0.5)
             {
                 continue;
             }
-            const vector d(fc[cj] - c0);
+            pts.append(fc[cj]);
+            wts.append(Foam::pow(mag(fn[cj]), 0.25));
+        }
+
+        if (contactGhost_)
+        {
+            const scalar h = Foam::cbrt(mesh_.V()[celli]);
+            const scalar w0 = Foam::pow(mag(fn[celli]), 0.25);
+            forAll(particles_, k)
+            {
+                const point& xk = particles_[k].x;
+                const scalar R = 0.5*particles_[k].d;
+                if (mag(c0 - xk) > R + 2*h)
+                {
+                    continue;
+                }
+                // Contact line of the local plane with the sphere, nearest c0
+                const scalar dn = ((c0 - xk) & n);
+                if (mag(dn) >= R)
+                {
+                    continue;
+                }
+                const point xc(xk + dn*n);
+                vector u(c0 - xc);
+                if (mag(u) < VSMALL)
+                {
+                    continue;
+                }
+                u /= mag(u);
+                const point q(xc + Foam::sqrt(sqr(R) - sqr(dn))*u);
+                const vector ns((q - xk)/R);
+                vector mt(n - (n & ns)*ns);
+                if (mag(mt) < 1e-6)
+                {
+                    continue;
+                }
+                mt /= mag(mt);
+                // Direction in the wetting interface, pointing into the fluid
+                const vector e(sinT*ns + cosT*mt);
+                pts.append(q);
+                wts.append(w0);
+                pts.append(q - h*e);
+                wts.append(w0);
+            }
+        }
+
+        forAll(pts, pj)
+        {
+            const vector d(pts[pj] - c0);
             const scalar x = (d & e1);
             const scalar y = (d & e2);
             const scalar z = (d & n);
-            const scalar w = Foam::pow(mag(fn[cj]), 0.25);
+            const scalar w = wts[pj];
             const scalar phi[5] = {x, y, x*x, y*y, x*y};
             for (label r = 0; r < 5; ++r)
             {
@@ -927,6 +984,45 @@ void Foam::resolvedCoupling::paraboloidCurvature
               - 2*a[4]*a[0]*a[1]
             )/Foam::pow(1 + sqr(a[0]) + sqr(a[1]), 1.5);
         hasK[celli] = true;
+    }
+
+    // Interface cells inside the particles (virtual interface) take the
+    // curvature of the nearest fluid interface cell, so the CSF integrated
+    // over the particle carries the capillary pull of the real interface
+    forAll(isIface, celli)
+    {
+        if (!isIface[celli] || lam[celli] < 0.5)
+        {
+            continue;
+        }
+        scalar best = GREAT;
+        label jBest = -1;
+        for (const label pi : cellPoints[celli])
+        {
+            for (const label cj : pointCells[pi])
+            {
+                if (hasK[cj] && lam[cj] < 0.5)
+                {
+                    const scalar dist = magSqr(mesh_.C()[cj] - mesh_.C()[celli]);
+                    if (dist < best)
+                    {
+                        best = dist;
+                        jBest = cj;
+                    }
+                }
+            }
+        }
+        if (jBest >= 0)
+        {
+            K[celli] = K[jBest];
+        }
+    }
+    forAll(isIface, celli)
+    {
+        if (isIface[celli] && lam[celli] >= 0.5 && K[celli] != 0)
+        {
+            hasK[celli] = true;
+        }
     }
 
     Kc_.correctBoundaryConditions();

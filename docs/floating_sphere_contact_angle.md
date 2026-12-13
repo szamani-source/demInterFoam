@@ -23,3 +23,16 @@ Findings: isoAdvector and model B alone do not change the result, at either reso
 interface stays flat; the kink lives only inside the solid). Enforcing the angle on the solid/fluid
 faces fixes most of it, but the error grows from ~0-6% (d/h 10) to ~20% (d/h 20): not mesh-consistent yet.
 Next: height-function curvature / filtered CSF near the contact line (Tavares & Popinet 2024).
+
+## Paraboloid curvature (2026-12-13, afternoon)
+Static drop (R = 2.5 mm, exact dp = 56 Pa): CSF 47 / 48 Pa at d/h 10 / 20; paraboloid 58 / 56.6 Pa.
+Peak parasitic velocity: CSF 0.21 / 0.081 m/s; paraboloid 0.004 / 0.032 m/s.
+Floating sphere (interface shifted to z = 10.1 mm so it is not on cell faces; positions relative to it):
+| Variant | d/h | 60° | 90° | 120° |
+|---|---|---|---|---|
+| paraboloid, solid facets in fit | 10 | -0.34 | | +0.49 |
+| + contact-angle ghost points, curvature extended into solid | 10 | +0.15 (wrong sign) | ~0 | -0.39 (wrong sign) |
+| + ghost points, no CSF in solid, explicit contact-line force | 10 | ~-0.1 (no motion) | ~0 | ~+0.05 |
+With ghost points the meniscus climbs a 60° sphere correctly (wetting now reaches the fluid interface),
+but the force transferred through the IB sum cancels the contact-line force (Fibm ≈ -Fcl).
+Next: diagnose the force path on a fixed sphere (force vs immersion depth), surface-integrated force.

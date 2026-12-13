@@ -132,6 +132,9 @@ private:
     //  least-squares paraboloid through the PLIC facet centres)
     word curvatureModel_;
 
+    //- Add contact-angle ghost points to the paraboloid fit near particles
+    bool contactGhost_;
+
     //- Cached face curvature for the paraboloid model and its time index
     mutable autoPtr<surfaceScalarField> KfPtr_;
     mutable label KfTimeIndex_;
