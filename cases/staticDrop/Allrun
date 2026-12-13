@@ -1,0 +1,6 @@
+#!/bin/bash
+cd "${0%/*}" || exit 1
+rm -rf 0 && cp -r 0.orig 0
+blockMesh > log.blockMesh 2>&1
+setAlphaField > log.setAlphaField 2>&1
+demInterFoam > log.demInterFoam 2>&1

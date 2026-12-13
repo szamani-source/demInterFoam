@@ -128,6 +128,20 @@ private:
     //- Alpha field pointer (set by surfaceTensionForce for correctVelocity)
     mutable const volScalarField* alphaPtr_;
 
+    //- Curvature model: csf (-div(nHat)) or paraboloid (Jibben et al. 2019
+    //  least-squares paraboloid through the PLIC facet centres)
+    word curvatureModel_;
+
+    //- Cached face curvature for the paraboloid model and its time index
+    mutable autoPtr<surfaceScalarField> KfPtr_;
+    mutable label KfTimeIndex_;
+
+    //- Cell curvature (written for post-processing)
+    mutable volScalarField Kc_;
+
+    //- Compute the paraboloid-fit face curvature
+    void paraboloidCurvature(const volScalarField& alpha1) const;
+
     //- Maximum particle Courant number (particle travel / cell size)
     scalar maxParticleCo_;
 

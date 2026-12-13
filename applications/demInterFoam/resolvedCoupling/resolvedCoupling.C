@@ -14,6 +14,8 @@
 #include "mathematicalConstants.H"
 #include "unitConversion.H"
 #include "interpolationCellPoint.H"
+#include "reconstructionSchemes.H"
+#include "SquareMatrix.H"
 
 // * * * * * * * * * * * * * * * * Constructor * * * * * * * * * * * * * * * //
 
@@ -107,6 +109,22 @@ Foam::resolvedCoupling::resolvedCoupling
     nPhi_(dict_.getOrDefault<label>("nPhi", 64)),
     nTheta_(dict_.getOrDefault<label>("nTheta", 64)),
     alphaPtr_(nullptr),
+    curvatureModel_(dict_.getOrDefault<word>("curvature", "csf")),
+    KfPtr_(nullptr),
+    KfTimeIndex_(-1),
+    Kc_
+    (
+        IOobject
+        (
+            "Kparaboloid",
+            mesh.time().timeName(),
+            mesh,
+            IOobject::NO_READ,
+            IOobject::AUTO_WRITE
+        ),
+        mesh,
+        dimensionedScalar(dimless/dimLength, Zero)
+    ),
     maxParticleCo_(dict_.getOrDefault<scalar>("maxParticleCo", 0.2)),
     hMin_(GREAT),
     lambda_
@@ -198,6 +216,7 @@ Foam::resolvedCoupling::resolvedCoupling
         << " deg, nSample = " << nSample_
         << ", nExtrapolation = " << nExtrapolation_
         << ", extrapolation = " << extrapolationModel_
+        << ", curvature = " << curvatureModel_
         << ", projection = " << project_ << nl << endl;
 }
 
@@ -750,6 +769,191 @@ void Foam::resolvedCoupling::correctVelocity
 }
 
 
+
+void Foam::resolvedCoupling::paraboloidCurvature
+(
+    const volScalarField& alpha1
+) const
+{
+    // Curvature from a weighted least-squares paraboloid through the PLIC
+    // facet centres of the cell and its point neighbours (Jibben, Velechovsky,
+    // Shashkov, Francois 2019; implementation follows TwoPhaseFlow's
+    // fitParaboloid, Scheufler & Roenby). The facets inside the particles come
+    // from the contact-angle extrapolation of alpha, so the fit near the
+    // contact line already carries the wetting condition.
+    // Serial: the stencil does not cross processor boundaries.
+
+    const label timeIndex = mesh_.time().timeIndex();
+    if (KfPtr_ && KfTimeIndex_ == timeIndex)
+    {
+        return;
+    }
+    KfTimeIndex_ = timeIndex;
+
+    reconstructionSchemes& surf =
+        const_cast<fvMesh&>(mesh_).lookupObjectRef<reconstructionSchemes>
+        (
+            "reconstructionScheme"
+        );
+    surf.reconstruct(true);
+
+    const boolList& isIface = surf.interfaceCell();
+    const volVectorField& fc = surf.centre();
+    const volVectorField& fn = surf.normal();
+    const volVectorField gradAlpha(fvc::grad(alpha1));
+
+    const labelListList& cellPoints = mesh_.cellPoints();
+    const labelListList& pointCells = mesh_.pointCells();
+
+    scalarField& K = Kc_.primitiveFieldRef();
+    K = 0;
+    boolList hasK(mesh_.nCells(), false);
+
+    DynamicList<label> stencil;
+    labelHashSet seen;
+
+    forAll(isIface, celli)
+    {
+        if (!isIface[celli] || mag(fn[celli]) < VSMALL)
+        {
+            continue;
+        }
+
+        // Unit normal pointing into the liquid (alpha1 = 1), so that a
+        // liquid drop has K = 2/R > 0 as with K = -div(nHat)
+        vector n(fn[celli]/mag(fn[celli]));
+        if ((n & gradAlpha[celli]) < 0)
+        {
+            n = -n;
+        }
+        const point& c0 = fc[celli];
+
+        // Local frame (e1, e2, n)
+        vector base(1, 0, 0);
+        if (mag(n & base) > 0.8) base = vector(0, 1, 0);
+        if (mag(n & base) > 0.8) base = vector(0, 0, 1);
+        vector e1(base - (base & n)*n);
+        e1 /= mag(e1);
+        const vector e2(n ^ e1);
+
+        // Point-neighbour stencil
+        seen.clear();
+        stencil.clear();
+        for (const label pi : cellPoints[celli])
+        {
+            for (const label cj : pointCells[pi])
+            {
+                if (cj != celli && seen.insert(cj))
+                {
+                    stencil.append(cj);
+                }
+            }
+        }
+
+        // Normal equations for z = a0 x + a1 y + a2 x^2 + a3 y^2 + a4 x y
+        SquareMatrix<scalar> A(5, Zero);
+        scalarField b(5, Zero);
+        label nPts = 0;
+        for (const label cj : stencil)
+        {
+            if (!isIface[cj] || mag(fn[cj]) < VSMALL)
+            {
+                continue;
+            }
+            const vector d(fc[cj] - c0);
+            const scalar x = (d & e1);
+            const scalar y = (d & e2);
+            const scalar z = (d & n);
+            const scalar w = Foam::pow(mag(fn[cj]), 0.25);
+            const scalar phi[5] = {x, y, x*x, y*y, x*y};
+            for (label r = 0; r < 5; ++r)
+            {
+                b[r] += w*phi[r]*z;
+                for (label s = 0; s < 5; ++s)
+                {
+                    A(r, s) += w*phi[r]*phi[s];
+                }
+            }
+            ++nPts;
+        }
+
+        if (nPts < 5)
+        {
+            continue;
+        }
+
+        // Solve by Gaussian elimination with partial pivoting
+        bool ok = true;
+        for (label k = 0; k < 5 && ok; ++k)
+        {
+            label piv = k;
+            for (label r = k + 1; r < 5; ++r)
+            {
+                if (mag(A(r, k)) > mag(A(piv, k))) piv = r;
+            }
+            if (mag(A(piv, k)) < SMALL*mag(A(0, 0)) + VSMALL)
+            {
+                ok = false;
+                break;
+            }
+            if (piv != k)
+            {
+                for (label s = 0; s < 5; ++s) Swap(A(k, s), A(piv, s));
+                Swap(b[k], b[piv]);
+            }
+            for (label r = k + 1; r < 5; ++r)
+            {
+                const scalar f = A(r, k)/A(k, k);
+                for (label s = k; s < 5; ++s) A(r, s) -= f*A(k, s);
+                b[r] -= f*b[k];
+            }
+        }
+        if (!ok)
+        {
+            continue;
+        }
+        scalarField a(5, Zero);
+        for (label r = 4; r >= 0; --r)
+        {
+            scalar s = b[r];
+            for (label q = r + 1; q < 5; ++q) s -= A(r, q)*a[q];
+            a[r] = s/A(r, r);
+        }
+
+        // Mean curvature (sum of principal curvatures) at the origin
+        K[celli] =
+            (
+                2*a[2] + 2*a[3] + 2*a[2]*sqr(a[1]) + 2*a[3]*sqr(a[0])
+              - 2*a[4]*a[0]*a[1]
+            )/Foam::pow(1 + sqr(a[0]) + sqr(a[1]), 1.5);
+        hasK[celli] = true;
+    }
+
+    Kc_.correctBoundaryConditions();
+
+    // Face curvature: average of the interface cells on either side, or the
+    // one interface cell; else zero (snGrad(alpha) vanishes there anyway)
+    KfPtr_.reset
+    (
+        new surfaceScalarField
+        (
+            IOobject("Kf", mesh_.time().timeName(), mesh_),
+            mesh_,
+            dimensionedScalar(dimless/dimLength, Zero)
+        )
+    );
+    scalarField& Kf = KfPtr_->primitiveFieldRef();
+    const labelUList& own = mesh_.owner();
+    const labelUList& nei = mesh_.neighbour();
+    forAll(Kf, facei)
+    {
+        const label o = own[facei], nb = nei[facei];
+        if (hasK[o] && hasK[nb]) Kf[facei] = 0.5*(K[o] + K[nb]);
+        else if (hasK[o]) Kf[facei] = K[o];
+        else if (hasK[nb]) Kf[facei] = K[nb];
+    }
+}
+
 Foam::tmp<Foam::surfaceScalarField>
 Foam::resolvedCoupling::surfaceTensionForce
 (
@@ -836,14 +1040,20 @@ Foam::resolvedCoupling::surfaceTensionForce
         }
     }
 
-    const surfaceScalarField nHatf(nHatfv & Sf);
-    const volScalarField K(-fvc::div(nHatf));
-
-    tmp<surfaceScalarField> tF
-    (
-        dimensionedScalar("sigma", dimMass/sqr(dimTime), sigma_)
-       *fvc::interpolate(K)*fvc::snGrad(alpha1)
-    );
+    tmp<surfaceScalarField> tF;
+    if (curvatureModel_ == "paraboloid")
+    {
+        paraboloidCurvature(alpha1);
+        tF = dimensionedScalar("sigma", dimMass/sqr(dimTime), sigma_)
+           *KfPtr_()*fvc::snGrad(alpha1);
+    }
+    else
+    {
+        const surfaceScalarField nHatf(nHatfv & Sf);
+        const volScalarField K(-fvc::div(nHatf));
+        tF = dimensionedScalar("sigma", dimMass/sqr(dimTime), sigma_)
+           *fvc::interpolate(K)*fvc::snGrad(alpha1);
+    }
 
     alphaPtr_ = &alpha1;
 
