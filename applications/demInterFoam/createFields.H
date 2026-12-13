@@ -148,3 +148,11 @@ basicKinematicCollidingCloud kinematicCloud
 );
 
 resolvedCoupling coupling(mesh, kinematicCloud, rho, g);
+
+// Interface advection: MULES (default, interFoam) or geometric isoAdvector.
+// Selected in system/fvSolution: solvers { alpha.water { isoAdvector yes; } }
+const bool useIsoAdvector =
+    mesh.solverDict(alpha1.name()).getOrDefault<bool>("isoAdvector", false);
+Info<< "Interface advection: "
+    << (useIsoAdvector ? "isoAdvector (geometric VoF)" : "MULES") << nl << endl;
+isoAdvection advector(alpha1, phi, U);

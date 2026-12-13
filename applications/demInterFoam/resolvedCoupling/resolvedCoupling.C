@@ -46,6 +46,11 @@ Foam::resolvedCoupling::resolvedCoupling
     ),
     nSample_(dict_.getOrDefault<label>("nSample", 5)),
     nExtrapolation_(dict_.getOrDefault<label>("nExtrapolation", 2)),
+    extrapolationModel_
+    (
+        dict_.getOrDefault<word>("extrapolation", "directional")
+    ),
+    nPseudo_(dict_.getOrDefault<label>("nPseudo", 20)),
     project_(dict_.getOrDefault<bool>("projection", true)),
     mode_(dict_.getOrDefault<word>("forcing", "directForcing")),
     penalization_(mode_ == "penalization"),
@@ -190,6 +195,7 @@ Foam::resolvedCoupling::resolvedCoupling
     Info<< "resolvedCoupling: contactAngle = " << (theta_*180.0/constant::mathematical::pi)
         << " deg, nSample = " << nSample_
         << ", nExtrapolation = " << nExtrapolation_
+        << ", extrapolation = " << extrapolationModel_
         << ", projection = " << project_ << nl << endl;
 }
 
@@ -452,6 +458,66 @@ void Foam::resolvedCoupling::extrapolateAlpha(volScalarField& alpha1)
 
     const scalar sinT = Foam::sin(theta_);
     const scalar cosT = Foam::cos(theta_);
+
+    if (extrapolationModel_ == "fujita")
+    {
+        // Fujita et al. model B: pseudo-time PDE in the solid
+        //   d(alpha)/d(tau) + v . grad(alpha) = cos(theta) |grad(alpha)|,
+        //   v = -n (inward), so information flows from the fluid into the
+        //   solid. Steady state: n . grad(alpha) = -cos(theta)|grad(alpha)|,
+        //   i.e. the virtual interface normal m (towards alpha1 = 1) meets
+        //   the outward surface normal at m . n = -cos(theta).
+        // Convective term: first-order upwind; |grad(alpha)| lagged per
+        // iteration (Gauss linear). Local pseudo-time step at CFL 0.5.
+        const scalarField& V = mesh_.V();
+        for (label it = 0; it < nPseudo_; ++it)
+        {
+            const volVectorField gradAlpha(fvc::grad(alpha1));
+            scalarField& a = alpha1.primitiveFieldRef();
+
+            for (const label oi : order)
+            {
+                const label celli = solid[oi];
+                const vector v(-ns[celli]);
+
+                scalar sIn = 0, conv = 0;
+                for (const label facei : cells[celli])
+                {
+                    if (facei >= mesh_.nInternalFaces())
+                    {
+                        continue;
+                    }
+                    const bool isOwn = (own[facei] == celli);
+                    const label nb = isOwn ? nei[facei] : own[facei];
+                    const vector s(isOwn ? Sf[facei] : -Sf[facei]);
+                    const scalar vs = (v & s);
+                    if (vs < 0)
+                    {
+                        sIn -= vs;
+                        conv += vs*(a[nb] - a[celli]);
+                    }
+                }
+                if (sIn < VSMALL)
+                {
+                    continue;
+                }
+                const scalar dTau = 0.5*V[celli]/sIn;
+                conv /= V[celli];
+                a[celli] = min
+                (
+                    max
+                    (
+                        a[celli]
+                      + dTau*(-conv + cosT*mag(gradAlpha[celli])),
+                        scalar(0)
+                    ),
+                    scalar(1)
+                );
+            }
+            alpha1.correctBoundaryConditions();
+        }
+        return;
+    }
 
     for (label pass = 0; pass < nExtrapolation_; ++pass)
     {

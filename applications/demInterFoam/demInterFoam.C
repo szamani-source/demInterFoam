@@ -52,6 +52,7 @@ Description
 #include "fvOptions.H"
 #include "basicKinematicCollidingCloud.H"
 #include "resolvedCoupling.H"
+#include "isoAdvection.H"
 #include "CorrectPhi.H"
 #include "fvcSmooth.H"
 
@@ -170,7 +171,15 @@ int main(int argc, char *argv[])
             }
 
             #include "alphaControls.H"
-            #include "alphaEqnSubCycle.H"
+            if (useIsoAdvector)
+            {
+                // Geometric VoF (isoAdvector + plicRDF/isoAlpha reconstruction)
+                #include "alphaEqnSubCycleIso.H"
+            }
+            else
+            {
+                #include "alphaEqnSubCycle.H"
+            }
 
             mixture.correct();
 

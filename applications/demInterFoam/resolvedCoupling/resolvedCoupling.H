@@ -72,6 +72,12 @@ private:
     //- Number of alpha extrapolation passes
     label nExtrapolation_;
 
+    //- Extrapolation model: directional (Xia/Kamlah A) or fujita (model B)
+    word extrapolationModel_;
+
+    //- Pseudo-time iterations for the fujita model
+    label nPseudo_;
+
     //- Apply the projection after the forcing (explicit mode only)
     bool project_;
 
