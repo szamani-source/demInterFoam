@@ -36,3 +36,12 @@ Floating sphere (interface shifted to z = 10.1 mm so it is not on cell faces; po
 With ghost points the meniscus climbs a 60° sphere correctly (wetting now reaches the fluid interface),
 but the force transferred through the IB sum cancels the contact-line force (Fibm ≈ -Fcl).
 Next: diagnose the force path on a fixed sphere (force vs immersion depth), surface-integrated force.
+
+## Contact-line force fixed (2026-12-13, evening)
+Setup: curvature paraboloid; contactGhost true; contactLineForce true (no CSF inside the solid);
+contact-line direction at the prescribed angle, position corrected for the sampling offset; isoAdvector plicRDF.
+Fixed sphere, 60°, total vertical force zero crossing: -1.22 mm (d/h 10), -1.28 mm (d/h 20); theory -1.25.
+Free sphere, d/h 10: 60° -1.18 (settled), 90° -0.02, 120° +1.29 mm.
+Free sphere, d/h 20: 60° damped oscillation (period ~0.1 s) about -1.04 mm at t = 0.18 s;
+120° +1.33 at t = 0.12 s, still moving. Static balance is mesh-consistent; the moving case at d/h 20
+lags (likely numerical contact-line pinning on the moving staircase surface; Navier slip is the next step).
