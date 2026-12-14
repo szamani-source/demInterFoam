@@ -1,5 +1,6 @@
 // Pressure equation with the fluid fraction (MPPICInterFoam form):
-//   laplacian(alphac_f rAU_f, p_rgh) = d(alphac)/dt + div(alphac_f phiHbyA)
+//   laplacian(alphac_f^2 rAU_f, p_rgh) = d(alphac)/dt + div(alphac_f phiHbyA)
+// (model A: the pressure gradient on the fluid is alphac grad p)
 {
     const volScalarField& alphac = coupling.alphac();
 
@@ -16,9 +17,11 @@
     MRF.makeRelative(phiHbyA);
     adjustPhi(phiHbyA, U, p_rgh);
 
+    // Model A: every pressure, gravity and capillary term carries alphac
     surfaceScalarField phig
     (
-        (
+        alphacf
+       *(
             coupling.surfaceTensionForce(alpha1)
           - ghf*fvc::snGrad(rho)
         )*rAUcf*mesh.magSf()
@@ -30,7 +33,7 @@
 
     while (pimple.correctNonOrthogonal())
     {
-        surfaceScalarField Dp("Dp", alphacf*rAUcf);
+        surfaceScalarField Dp("Dp", sqr(alphacf)*rAUcf);
 
         fvScalarMatrix p_rghEqn
         (

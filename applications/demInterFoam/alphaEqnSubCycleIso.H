@@ -12,11 +12,18 @@
     if (coupling.unresolvedEnabled())
     {
         // Advective form with a non-solenoidal flux (fluid fraction
-        // alphac != 1): d(alpha)/dt + div(alpha phi) = alpha div(phi)
+        // alphac != 1): d(alpha)/dt + div(alpha phi) = alpha div(phi), with
+        // div(phi) taken from the continuity equation,
+        //   div(phi) = -(d(alphac)/dt + U.grad(alphac))/alphac,
+        // which is exactly zero where alphac is uniform (fvc::div(phi) there
+        // is only pressure-solver residual and seeds spurious currents)
+        const volScalarField& alphac = coupling.alphac();
         const volScalarField::Internal Su
         (
             "alphaSu",
-            alpha1()*fvc::div(phi)()
+            (
+               -alpha1*(fvc::ddt(alphac) + (U & fvc::grad(alphac)))/alphac
+            )()
         );
         advector.advect(Sp, Su);
     }

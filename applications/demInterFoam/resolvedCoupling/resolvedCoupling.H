@@ -249,6 +249,9 @@ private:
         //- Local cell size at each particle
         scalarList hP_;
 
+        //- Number of particles at the previous fluid-fraction update
+        label npPrev_;
+
         //- Fluid volume fraction (1 - unresolved particle volume fraction)
         volScalarField alphac_;
 

@@ -193,9 +193,18 @@ void Foam::resolvedCoupling::updateFluidFraction
     }
     const scalar Vdep = gSum(eps*V);
 
-    alphac_.storePrevIter();
     alphac_.primitiveFieldRef() = max(1 - eps, alphacMin_);
     alphac_.correctBoundaryConditions();
+
+    // Particles injected (or removed) this step: their volume appears
+    // instantly, which as d(alphac)/dt would push the displaced fluid out of
+    // the domain in one step. Treat the displacement as already done.
+    if (np != npPrev_)
+    {
+        alphac_.oldTime().primitiveFieldRef() = alphac_.primitiveField();
+        alphac_.oldTime().correctBoundaryConditions();
+        npPrev_ = np;
+    }
 
     // Implicit drag: kernel-averaged fluid state at each particle, drag
     // coefficient beta_k (force per relative velocity), spread with the

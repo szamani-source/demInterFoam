@@ -242,6 +242,7 @@ Foam::resolvedCoupling::resolvedCoupling
     alphacMin_(dict_.getOrDefault<scalar>("alphacMin", 0.3)),
     wResolved_(),
     hP_(),
+    npPrev_(0),
     alphac_
     (
         IOobject

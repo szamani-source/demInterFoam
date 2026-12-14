@@ -1,5 +1,6 @@
 // Volume-averaged momentum equation for unresolved (point) particles,
-// "model A" (fluid carries -alphac grad p), after MPPICInterFoam.
+// "model A": the fluid carries -alphac grad p and alphac rho g, the
+// particles -Vp grad p (buoyancy) and the drag.
 // The resolved immersed-boundary terms are kept for blended particles.
     MRF.correctBoundaryVelocity(U);
 
@@ -11,7 +12,6 @@
     (
         fvm::ddt(alphacRho, U)
       + fvm::div(alphaRhoPhic, U)
-      - fvm::Sp(fvc::ddt(alphacRho) + fvc::div(alphaRhoPhic), U)
       + MRF.DDt(alphacRho, U)
       + turbulence->divDevRhoReff(rho, U)
       + coupling.ibSource(U)
@@ -37,7 +37,8 @@
          ==
             fvc::reconstruct
             (
-                (
+                alphacf
+               *(
                     coupling.surfaceTensionForce(alpha1)
                   - ghf*fvc::snGrad(rho)
                   - fvc::snGrad(p_rgh)
