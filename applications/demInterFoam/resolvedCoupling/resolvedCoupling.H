@@ -246,6 +246,9 @@ private:
         //- Cells with alpha outside [tol, 1-tol] are left out of the paraboloid fit
         scalar paraboloidAlphaTol_;
 
+        //- Mirror fit points through walls (90 deg wall contact angle)
+        bool wallMirror_;
+
         //- Kernel width in cells (w = max(kernelCells h, d))
         scalar kernelCells_;
 

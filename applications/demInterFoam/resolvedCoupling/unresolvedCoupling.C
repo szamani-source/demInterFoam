@@ -122,7 +122,10 @@ void Foam::resolvedCoupling::computeRegimeWeights()
         }
         else
         {
-            wResolved_[k] = (particles_[k].d/h >= dhResolved_) ? 1.0 : 0.0;
+            // Small tolerance: on a uniform mesh d/h sits exactly at the
+            // threshold and cbrt(V) rounding must not flip the regime
+            wResolved_[k] =
+                (particles_[k].d/h >= dhResolved_*(1 - 1e-3)) ? 1.0 : 0.0;
         }
         hP_[k] = h;
     }

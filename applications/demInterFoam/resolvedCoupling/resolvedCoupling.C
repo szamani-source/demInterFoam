@@ -20,6 +20,7 @@
 #include "cutFacePLIC.H"
 #include "SquareMatrix.H"
 #include "zoneDistribute.H"
+#include "wallPolyPatch.H"
 #include "cyclicPolyPatch.H"
 #include "processorPolyPatch.H"
 #include "processorCyclicPolyPatch.H"
@@ -241,6 +242,7 @@ Foam::resolvedCoupling::resolvedCoupling
     smoothBlend_(dict_.getOrDefault<bool>("smoothBlend", false)),
     kernelDiameters_(dict_.getOrDefault<scalar>("kernelDiameters", 3.0)),
     paraboloidAlphaTol_(dict_.getOrDefault<scalar>("paraboloidAlphaTol", 0.01)),
+    wallMirror_(dict_.getOrDefault<bool>("wallMirror", true)),
     kernelCells_(dict_.getOrDefault<scalar>("kernelCells", 3.0)),
     alphacMin_(dict_.getOrDefault<scalar>("alphacMin", 0.3)),
     wResolved_(),
@@ -1170,6 +1172,26 @@ void Foam::resolvedCoupling::paraboloidCurvature
         }
     }
 
+    // Wall faces per cell, for mirror points (90 degree contact angle on
+    // walls: the fit sees the interface continued symmetrically through the
+    // wall instead of a one-sided stencil)
+    List<DynamicList<label>> wallFacesOf(mesh_.nCells());
+    if (wallMirror_)
+    {
+        for (const polyPatch& pp : mesh_.boundaryMesh())
+        {
+            if (!isA<wallPolyPatch>(pp))
+            {
+                continue;
+            }
+            forAll(pp, i)
+            {
+                const label facei = pp.start() + i;
+                wallFacesOf[mesh_.faceOwner()[facei]].append(facei);
+            }
+        }
+    }
+
     forAll(isIface, celli)
     {
         if
@@ -1280,6 +1302,62 @@ void Foam::resolvedCoupling::paraboloidCurvature
                 wts.append(w0);
                 pts.append(q - h*e);
                 wts.append(w0);
+            }
+        }
+
+        if (wallMirror_)
+        {
+            DynamicList<label> planes;
+            for (const label pi : cellPoints[celli])
+            {
+                for (const label cj : pointCells[pi])
+                {
+                    for (const label fi : wallFacesOf[cj])
+                    {
+                        // One mirror per distinct wall plane
+                        const vector nfi(mesh_.faceAreas()[fi]/mag(mesh_.faceAreas()[fi]));
+                        bool dup = false;
+                        for (const label fk : planes)
+                        {
+                            const vector nfk(mesh_.faceAreas()[fk]/mag(mesh_.faceAreas()[fk]));
+                            if
+                            (
+                                (nfi & nfk) > 0.999
+                             && mag((mesh_.faceCentres()[fi] - mesh_.faceCentres()[fk]) & nfk)
+                              < 1e-6*Foam::cbrt(mesh_.V()[celli])
+                            )
+                            {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (!dup)
+                        {
+                            planes.append(fi);
+                        }
+                    }
+                }
+            }
+            if (planes.size())
+            {
+                const scalar w0 = Foam::pow(mag(fn[celli]), 0.25);
+                const label n0 = pts.size();
+                pts.append(c0);
+                wts.append(w0);
+                for (const label fi : planes)
+                {
+                    const vector nf(mesh_.faceAreas()[fi]/mag(mesh_.faceAreas()[fi]));
+                    const point& xf = mesh_.faceCentres()[fi];
+                    const label nP = pts.size();
+                    for (label pj = 0; pj < nP; ++pj)
+                    {
+                        pts.append(pts[pj] - 2*((pts[pj] - xf) & nf)*nf);
+                        wts.append(wts[pj]);
+                    }
+                }
+                // c0 itself is the origin of the fit, not a data point
+                pts[n0] = c0;
+                wts[n0] = 0;
             }
         }
 
