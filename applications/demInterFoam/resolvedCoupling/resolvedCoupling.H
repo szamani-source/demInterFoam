@@ -267,6 +267,11 @@ private:
         //- Drag coefficient (force/relative velocity) and kernel-averaged
         //  fluid velocity per particle
         scalarList beta_k_;
+
+        //- Entry-impulse model and the previous fluid density at each
+        //  particle
+        bool entryImpulse_;
+        scalarList rhoPrev_;
         List<vector> UfP_;
 
         //- Di Felice drag coefficient beta (kg/s)

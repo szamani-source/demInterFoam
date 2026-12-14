@@ -274,6 +274,8 @@ Foam::resolvedCoupling::resolvedCoupling
     ),
     Uprev_(),
     beta_k_(),
+    entryImpulse_(dict_.getOrDefault<bool>("entryImpulse", true)),
+    rhoPrev_(),
     UfP_(),
     haveMomInt0_(false)
 {

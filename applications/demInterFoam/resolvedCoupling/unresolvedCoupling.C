@@ -15,8 +15,45 @@
 #include "fvcDdt.H"
 #include "fvcGrad.H"
 #include "fvmSup.H"
+#include "interpolationCellPoint.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+namespace
+{
+    // Value of a cell field at a point (cell-point interpolation) on the
+    // processor that holds the point; summed over processors
+    template<class Type>
+    Foam::List<Type> pointValues
+    (
+        const Foam::GeometricField<Type, Foam::fvPatchField, Foam::volMesh>& f,
+        const Foam::List<Foam::resolvedCoupling::particleInfo>& parts,
+        const Foam::fvMesh& mesh
+    )
+    {
+        using namespace Foam;
+        interpolationCellPoint<Type> fI(f);
+        List<Type> v(parts.size(), Zero);
+        labelList found(parts.size(), Zero);
+        forAll(parts, k)
+        {
+            const label ci = mesh.findCell(parts[k].x);
+            if (ci >= 0)
+            {
+                v[k] = fI.interpolate(parts[k].x, ci);
+                found[k] = 1;
+            }
+        }
+        Pstream::listReduce(v, sumOp<Type>());
+        Pstream::listReduce(found, sumOp<label>());
+        forAll(v, k)
+        {
+            if (found[k] > 1) v[k] /= found[k];
+        }
+        return v;
+    }
+}
+
 
 bool Foam::resolvedCoupling::unresolvedActive() const
 {
@@ -178,9 +215,12 @@ void Foam::resolvedCoupling::updateFluidFraction
         }
     }
     Pstream::listReduce(Uf, sumOp<vector>());
-    Pstream::listReduce(rhoF, sumOp<scalar>());
-    Pstream::listReduce(muF, sumOp<scalar>());
     Pstream::listReduce(epsF, sumOp<scalar>());
+    // Density and viscosity at the particle itself, not kernel averages: a
+    // kernel several cells wide would let a particle in air feel the water
+    // below the free surface
+    rhoF = pointValues(rho_, particles_, mesh_);
+    muF = pointValues(mu, particles_, mesh_);
 
     beta_k_.setSize(np);
     UfP_ = Uf;
@@ -293,10 +333,15 @@ void Foam::resolvedCoupling::addUnresolvedForces
         }
     }
     Pstream::listReduce(Uf, sumOp<vector>());
-    Pstream::listReduce(gP, sumOp<vector>());
+    gP = pointValues(gradP, particles_, mesh_);
     Pstream::listReduce(DUf, sumOp<vector>());
-    Pstream::listReduce(rhoF, sumOp<scalar>());
+    rhoF = pointValues(rho_, particles_, mesh_);
 
+    if (rhoPrev_.size() != np)
+    {
+        rhoPrev_.setSize(np);
+        rhoPrev_ = -1;
+    }
     if (Uprev_.size() != np)
     {
         Uprev_.setSize(np);
@@ -320,7 +365,18 @@ void Foam::resolvedCoupling::addUnresolvedForces
         (
             Cm*rhoF[k]*Vp*(DUf[k] - (v - Uprev_[k])/max(dt, VSMALL))
         );
-        const vector Fu(Fd + Fp + Fam);
+        // Entry impulse: the added mass grows as the particle crosses the
+        // free surface, d(m_a)/dt = Cm Vp d(rho)/dt along the path, and
+        // takes momentum -(v - u) dm_a/dt from the particle (von Karman).
+        // The total impulse is independent of how sharply rho changes.
+        vector Fent(Zero);
+        if (entryImpulse_ && k < rhoPrev_.size() && rhoPrev_[k] > 0)
+        {
+            const scalar dma =
+                Cm*Vp*max(rhoF[k] - rhoPrev_[k], 0.0)/max(dt, VSMALL);
+            Fent = -dma*(v - Uf[k]);
+        }
+        const vector Fu(Fd + Fp + Fam + Fent);
         const scalar wR = wResolved_[k];
         if (k < force_.size())
         {
@@ -328,6 +384,7 @@ void Foam::resolvedCoupling::addUnresolvedForces
             torque_[k] = wR*torque_[k];
         }
         Uprev_[k] = v;
+        rhoPrev_[k] = rhoF[k];
     }
 }
 
