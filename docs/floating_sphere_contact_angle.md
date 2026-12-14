@@ -45,3 +45,26 @@ Free sphere, d/h 10: 60° -1.18 (settled), 90° -0.02, 120° +1.29 mm.
 Free sphere, d/h 20: 60° damped oscillation (period ~0.1 s) about -1.04 mm at t = 0.18 s;
 120° +1.33 at t = 0.12 s, still moving. Static balance is mesh-consistent; the moving case at d/h 20
 lags (likely numerical contact-line pinning on the moving staircase surface; Navier slip is the next step).
+
+## Volume conservation and the old-time bug (2026-12-14)
+
+The advection (isoAdvector and MULES) updates alpha from `alpha1.oldTime()`, which OpenFOAM stores at
+`++runTime`, before `extrapolateAlpha` runs. The new field was therefore built from the un-extrapolated old
+field plus fluxes reconstructed from the extrapolated one, so the contact-angle extrapolation was thrown away
+in the update and liquid was created next to the particles (+1.1 % over 0.3 s at 120°). Fix: copy the
+extrapolated alpha into `oldTime()` (`syncOldTime`, default on). An optional global interface shift
+(`conserveLiquidVolume`, default on; delta alpha = c |grad alpha| in fluid interface cells) then holds the liquid
+volume outside the solid at its reference minus boundary outflow.
+
+Free sphere, d/h = 10, t = 0.3 s, centre height relative to the far-field level, released from above / below:
+
+| Config | 60° (target -1.25) | 120° (target +1.25) | Liquid volume drift |
+|---|---|---|---|
+| potential, before fix | -1.37 / -1.24 | +1.47 / +1.11 | +1.1 % (120°) |
+| potential, correction without old-time sync | | +2.97 / +2.13 | broken |
+| potential, sync only | | +1.13 / +1.09 | +0.6 % |
+| potential, sync + correction | -1.14 / -1.22 | +1.17 / +1.08 | < 0.002 % |
+| CSF + contact-line force, sync + correction | | +1.03 / +1.04 | < 0.002 % |
+
+The above/below gap (numerical pinning) falls from 0.36 mm to 0.02-0.09 mm. Remaining error is a 7-17 %
+under-prediction of the displacement at d/h = 10.
