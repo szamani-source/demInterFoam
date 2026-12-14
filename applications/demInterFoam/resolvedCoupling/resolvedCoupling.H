@@ -172,6 +172,12 @@ private:
     //- Velocity scale of the hybrid face fraction blend
     scalar hybridU_;
 
+    //- Particle capillary force: contactLine or energy (-dE_h/dX)
+    word particleCapForce_;
+
+    //- Kernel width (cells) for removing interface area at the particle
+    scalar capKernelWidth_;
+
     //- Smoothing passes of mu along the interface
     label nMuSmooth_;
 
@@ -261,6 +267,15 @@ public:
         //- Capillary force and torque on each particle from the contact
         //  line found on the sphere surface: F = sigma * sum(nu dl)
         void contactLineForce
+        (
+            const volScalarField& alpha1,
+            List<vector>& F,
+            List<vector>& T
+        ) const;
+
+        //- Capillary force as minus the position derivative of the
+        //  discrete interface + wetting energy
+        void energyCapillaryForce
         (
             const volScalarField& alpha1,
             List<vector>& F,

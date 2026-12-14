@@ -148,6 +148,11 @@ Foam::resolvedCoupling::resolvedCoupling
     nMuLayers_(dict_.getOrDefault<label>("nMuLayers", 3)),
     faceFraction_(dict_.getOrDefault<word>("faceFraction", "geometric")),
     hybridU_(dict_.getOrDefault<scalar>("hybridVelocity", 1e-3)),
+    particleCapForce_
+    (
+        dict_.getOrDefault<word>("particleCapillaryForce", "contactLine")
+    ),
+    capKernelWidth_(dict_.getOrDefault<scalar>("capillaryKernelWidth", 2.0)),
     nMuSmooth_(dict_.getOrDefault<label>("nMuSmooth", 0)),
     maxParticleCo_(dict_.getOrDefault<scalar>("maxParticleCo", 0.2)),
     hMin_(GREAT),
@@ -732,7 +737,14 @@ void Foam::resolvedCoupling::correctVelocity
     List<vector> Fcl(np, Zero), Tcl(np, Zero);
     if (contactLine_ && alphaPtr_)
     {
-        contactLineForce(*alphaPtr_, Fcl, Tcl);
+        if (particleCapForce_ == "energy")
+        {
+            energyCapillaryForce(*alphaPtr_, Fcl, Tcl);
+        }
+        else
+        {
+            contactLineForce(*alphaPtr_, Fcl, Tcl);
+        }
     }
 
     // Diagnostics: pressure integrated over a sphere half a cell outside the
@@ -1273,14 +1285,17 @@ Foam::resolvedCoupling::surfaceTensionForce
                 labelHashSet seenS;
                 forAll(mu, celli)
                 {
-                    if (!known[celli]) continue;
+                    // Not near particles: the contact-angle information in
+                    // mu there must stay local (smoothing it pins the
+                    // contact line)
+                    if (!known[celli] || owner_[celli] >= 0) continue;
                     seenS.clear();
                     scalar sw = 0, sm = 0;
                     for (const label pi : cP[celli])
                     {
                         for (const label cj : pC[pi])
                         {
-                            if (known[cj] && seenS.insert(cj))
+                            if (known[cj] && owner_[cj] < 0 && seenS.insert(cj))
                             {
                                 const scalar w = mag(fnS[cj]);
                                 sw += w;
@@ -1591,6 +1606,112 @@ void Foam::resolvedCoupling::contactLineForce
         T[k] = Tk;
     }
 }
+
+
+void Foam::resolvedCoupling::energyCapillaryForce
+(
+    const volScalarField& alpha1,
+    List<vector>& F,
+    List<vector>& T
+) const
+{
+    // Discrete capillary energy formulation, step 5: the capillary force on
+    // a particle is minus the derivative of
+    //   E_h = sigma (A_lg - cos(theta) A_sl)
+    // with respect to its position, at frozen volume fractions.
+    //  - A_lg: PLIC facet areas weighted by 1 - S((R - r)/h), S a smooth
+    //    step over one cell, so the part of the interface swallowed by the
+    //    particle is removed smoothly;
+    //  - A_sl: wetted area, sum of dA alpha on a shell at R + 0.5 h.
+    // For a flat interface at height d above the centre this gives
+    //   F_z = 2 pi sigma (d - R cos(theta)),
+    // zero at the Young equilibrium d = R cos(theta).
+    const label np = particles_.size();
+    F.setSize(np);
+    T.setSize(np);
+    F = Zero;
+    T = Zero;
+    if (!np) return;
+
+    const reconstructionSchemes& surf =
+        mesh_.lookupObject<reconstructionSchemes>("reconstructionScheme");
+    const boolList& isI = surf.interfaceCell();
+    const volVectorField& fn = surf.normal();
+    const volVectorField& fc = surf.centre();
+
+    const volVectorField gradAlpha(fvc::grad(alpha1));
+    interpolationCellPoint<vector> gI(gradAlpha);
+
+    const scalar pi = constant::mathematical::pi;
+    const scalar cosT = Foam::cos(theta_);
+
+    forAll(particles_, k)
+    {
+        const particleInfo& pk = particles_[k];
+        const scalar R = 0.5*pk.d;
+        const label c0 = mesh_.findCell(pk.x);
+        scalar h = hMin_;
+        if (c0 >= 0) h = 2*cellRadius_[c0]/Foam::sqrt(3.0);
+        reduce(h, minOp<scalar>());
+
+        // dA_lg/dX = -sum A_i S'(x)/h rhat_i, x = (R - r_i)/h,
+        // S' = 0.5 (1 + cos(pi x)) on |x| < 1 (unit integral)
+        vector dAlg(Zero);
+        forAll(isI, celli)
+        {
+            if (!isI[celli]) continue;
+            const scalar Ai = mag(fn[celli]);
+            if (Ai < VSMALL) continue;
+            const vector dr(fc[celli] - pk.x);
+            const scalar r = mag(dr);
+            // Only the real interface outside the particle: kernel on
+            // -1 < x <= 0 (unit integral), so virtual facets inside the
+            // particle (the contact-angle extrapolation) are not counted
+            const scalar x = (R - r)/h;
+            const scalar wK = capKernelWidth_;
+            if (x <= -wK || x > 0 || r < VSMALL) continue;
+            const scalar Sp = (1 + Foam::cos(pi*x/wK))/wK;
+            dAlg -= Ai*Sp/h*(dr/r);
+        }
+        reduce(dAlg, sumOp<vector>());
+
+        // dA_sl/dX = sum dA grad(alpha) on the shell
+        const scalar rS = R + 0.5*h;
+        const scalar dPh = 2*pi/nPhi_;
+        const scalar dTh = pi/nTheta_;
+        vector dAsl(Zero);
+        for (label i = 0; i < nPhi_; ++i)
+        {
+            const scalar ph = (i + 0.5)*dPh;
+            for (label j = 0; j < nTheta_; ++j)
+            {
+                const scalar th = (j + 0.5)*dTh;
+                const vector n
+                (
+                    Foam::sin(th)*Foam::cos(ph),
+                    Foam::sin(th)*Foam::sin(ph),
+                    Foam::cos(th)
+                );
+                const point s(pk.x + rS*n);
+                const label ci = mesh_.findCell(s);
+                if (ci >= 0)
+                {
+                    // R rS weighting: the shell band of height dz carries
+                    // the wetted area 2 pi R dz of the true surface
+                    const scalar dA = R*rS*Foam::sin(th)*dTh*dPh;
+                    dAsl += dA*gI.interpolate(s, ci);
+                }
+            }
+        }
+        reduce(dAsl, sumOp<vector>());
+
+        F[k] = -sigma_*(dAlg - cosT*dAsl);
+        Info<< "energyCapillaryForce: particle " << k
+            << " dAlg = " << dAlg << " dAsl = " << dAsl
+            << " F = " << F[k] << endl;
+    }
+}
+
 
 
 Foam::scalar Foam::resolvedCoupling::maxDeltaT() const
