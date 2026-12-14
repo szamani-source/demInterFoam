@@ -1425,7 +1425,20 @@ Foam::resolvedCoupling::surfaceTensionForce
         // No surface tension on the fictitious fluid inside the particles:
         // the capillary force is applied through the contact line instead
         const surfaceScalarField lamf(fvc::interpolate(lambda_));
-        tF.ref() *= pos(0.5 - lamf);
+        if (forceForm_ == "potential")
+        {
+            // Potential form: -alpha grad(mu) = mu grad(alpha) - grad(alpha mu).
+            // Inside the particle drop only mu grad(alpha), keeping the
+            // gradient part so that p_rgh + alpha mu stays the physical
+            // pressure there (the immersed-boundary force integrates it)
+            const surfaceScalarField inFluid(pos(0.5 - lamf));
+            const volScalarField amu(alpha1*muCap_);
+            tF = inFluid*tF() - (1 - inFluid)*fvc::snGrad(amu);
+        }
+        else
+        {
+            tF.ref() *= pos(0.5 - lamf);
+        }
     }
 
     return tF;
