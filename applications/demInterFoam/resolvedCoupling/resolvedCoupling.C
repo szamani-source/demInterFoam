@@ -238,6 +238,9 @@ Foam::resolvedCoupling::resolvedCoupling
     unresolved_(dict_.getOrDefault<bool>("unresolved", false)),
     dhUnresolved_(dict_.getOrDefault<scalar>("dhUnresolved", 1.0)),
     dhResolved_(dict_.getOrDefault<scalar>("dhResolved", 5.0)),
+    smoothBlend_(dict_.getOrDefault<bool>("smoothBlend", false)),
+    kernelDiameters_(dict_.getOrDefault<scalar>("kernelDiameters", 3.0)),
+    paraboloidAlphaTol_(dict_.getOrDefault<scalar>("paraboloidAlphaTol", 0.01)),
     kernelCells_(dict_.getOrDefault<scalar>("kernelCells", 3.0)),
     alphacMin_(dict_.getOrDefault<scalar>("alphacMin", 0.3)),
     wResolved_(),
@@ -1131,6 +1134,10 @@ void Foam::resolvedCoupling::paraboloidCurvature
     const Map<vector> mapNormal(exchange.getDatafromOtherProc(zone, fn));
     const Map<vector> mapCC(exchange.getDatafromOtherProc(zone, mesh_.C()));
     const Map<scalar> mapLam(exchange.getDatafromOtherProc(zone, lambda_));
+    const Map<scalar> mapAlpha(exchange.getDatafromOtherProc(zone, alpha1));
+    // Nearly full or empty cells (bulk cells marked by the reconstruction,
+    // or wisps) carry facets far from the surface: left out of the fit
+    const scalar aTol = paraboloidAlphaTol_;
     const labelListList& gStencil = exchange.getStencil();
     const globalIndex& gNum = exchange.globalNumbering();
 
@@ -1165,7 +1172,11 @@ void Foam::resolvedCoupling::paraboloidCurvature
 
     forAll(isIface, celli)
     {
-        if (!isIface[celli] || mag(fn[celli]) < VSMALL || lam[celli] >= 0.5)
+        if
+        (
+            !isIface[celli] || mag(fn[celli]) < VSMALL || lam[celli] >= 0.5
+         || alpha1[celli] < aTol || alpha1[celli] > 1 - aTol
+        )
         {
             continue;
         }
@@ -1208,6 +1219,8 @@ void Foam::resolvedCoupling::paraboloidCurvature
             (
                 mag(nj) < VSMALL
              || exchange.getValue(lambda_, mapLam, gIdx) >= 0.5
+             || exchange.getValue(alpha1, mapAlpha, gIdx) < aTol
+             || exchange.getValue(alpha1, mapAlpha, gIdx) > 1 - aTol
             )
             {
                 continue;

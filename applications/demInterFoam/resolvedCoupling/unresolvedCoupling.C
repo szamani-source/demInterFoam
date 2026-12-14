@@ -112,7 +112,18 @@ void Foam::resolvedCoupling::computeRegimeWeights()
                 ),
                 1.0
             );
-        wResolved_[k] = s*s*(3 - 2*s);
+        // Default: sharp switch. A partially weighted immersed boundary on
+        // 1-5 cells per diameter was unstable (blended settling tests);
+        // in that range the point-particle model with the kernel widened to
+        // the particle size (semi-resolved) is used instead.
+        if (smoothBlend_)
+        {
+            wResolved_[k] = s*s*(3 - 2*s);
+        }
+        else
+        {
+            wResolved_[k] = (particles_[k].d/h >= dhResolved_) ? 1.0 : 0.0;
+        }
         hP_[k] = h;
     }
 }
@@ -148,7 +159,8 @@ void Foam::resolvedCoupling::updateFluidFraction
             continue;
         }
         const point& xk = particles_[k].x;
-        const scalar w = max(kernelCells_*hP_[k], particles_[k].d);
+        const scalar w =
+            max(kernelCells_*hP_[k], kernelDiameters_*particles_[k].d);
         const scalar b = 0.5*w;
         const scalar rCut = 2*w;
         kCells_[k] =

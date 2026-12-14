@@ -237,6 +237,15 @@ private:
         scalar dhUnresolved_;
         scalar dhResolved_;
 
+        //- Smooth (blended IB + point force) or sharp regime switch
+        bool smoothBlend_;
+
+        //- Minimum kernel width in particle diameters (semi-resolved)
+        scalar kernelDiameters_;
+
+        //- Cells with alpha outside [tol, 1-tol] are left out of the paraboloid fit
+        scalar paraboloidAlphaTol_;
+
         //- Kernel width in cells (w = max(kernelCells h, d))
         scalar kernelCells_;
 
