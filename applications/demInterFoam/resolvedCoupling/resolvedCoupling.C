@@ -147,6 +147,8 @@ Foam::resolvedCoupling::resolvedCoupling
     ),
     nMuLayers_(dict_.getOrDefault<label>("nMuLayers", 3)),
     faceFraction_(dict_.getOrDefault<word>("faceFraction", "geometric")),
+    hybridU_(dict_.getOrDefault<scalar>("hybridVelocity", 1e-3)),
+    nMuSmooth_(dict_.getOrDefault<label>("nMuSmooth", 0)),
     maxParticleCo_(dict_.getOrDefault<scalar>("maxParticleCo", 0.2)),
     hMin_(GREAT),
     lambda_
@@ -1253,6 +1255,45 @@ Foam::resolvedCoupling::surfaceTensionForce
                 mu[celli] = 0;
             }
         }
+        // Optional smoothing of mu along the interface (area-weighted mean
+        // over interface point neighbours). Keeps a uniform mu uniform, so
+        // the discrete equilibrium is unchanged; removes cell-scale noise
+        // that a moving interface keeps re-exciting.
+        {
+            const labelListList& cP = mesh_.cellPoints();
+            const labelListList& pC = mesh_.pointCells();
+            const volVectorField& fnS =
+                mesh_.lookupObject<reconstructionSchemes>
+                (
+                    "reconstructionScheme"
+                ).normal();
+            for (label it = 0; it < nMuSmooth_; ++it)
+            {
+                scalarField muNew(mu);
+                labelHashSet seenS;
+                forAll(mu, celli)
+                {
+                    if (!known[celli]) continue;
+                    seenS.clear();
+                    scalar sw = 0, sm = 0;
+                    for (const label pi : cP[celli])
+                    {
+                        for (const label cj : pC[pi])
+                        {
+                            if (known[cj] && seenS.insert(cj))
+                            {
+                                const scalar w = mag(fnS[cj]);
+                                sw += w;
+                                sm += w*mu[cj];
+                            }
+                        }
+                    }
+                    if (sw > VSMALL) muNew[celli] = sm/sw;
+                }
+                mu = muNew;
+            }
+        }
+
         // Extend mu off the interface: each layer takes the mean of its
         // known point neighbours (constant along interface normals to first
         // order). Beyond the band alpha_f is 0 or 1, where the force is zero
@@ -1306,7 +1347,7 @@ Foam::resolvedCoupling::surfaceTensionForce
                 }
             }
         }
-        else if (faceFraction_ == "geometric")
+        if (faceFraction_ == "geometric" || faceFraction_ == "hybrid")
         {
             // Wetted fraction of the face cut by the PLIC planes of the
             // adjacent interface cells: the instantaneous rate at which
@@ -1339,6 +1380,25 @@ Foam::resolvedCoupling::surfaceTensionForce
                 if (n)
                 {
                     af[facei] = min(max(s/n, 0.0), 1.0);
+                }
+            }
+        }
+        if (faceFraction_ == "hybrid" && alphaPhiPtr_ && phiPtr_)
+        {
+            // Blend towards the exact advective fraction where the flux is
+            // well-conditioned: w = phi^2/(phi^2 + phiRef^2),
+            // phiRef = uRef |Sf| (uRef: hybridVelocity, default 1e-3 m/s)
+            const scalarField& ap = alphaPhiPtr_->primitiveField();
+            const scalarField& ph = phiPtr_->primitiveField();
+            forAll(af, facei)
+            {
+                const scalar pr = hybridU_*magSf[facei];
+                const scalar w = sqr(ph[facei])/(sqr(ph[facei]) + sqr(pr));
+                if (w > 1e-6)
+                {
+                    const scalar aAdv =
+                        min(max(ap[facei]/ph[facei], 0.0), 1.0);
+                    af[facei] = w*aAdv + (1 - w)*af[facei];
                 }
             }
         }

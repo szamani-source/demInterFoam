@@ -169,6 +169,12 @@ private:
     //- Face volume fraction in the force: linear, advective or geometric
     word faceFraction_;
 
+    //- Velocity scale of the hybrid face fraction blend
+    scalar hybridU_;
+
+    //- Smoothing passes of mu along the interface
+    label nMuSmooth_;
+
     //- Maximum particle Courant number (particle travel / cell size)
     scalar maxParticleCo_;
 
