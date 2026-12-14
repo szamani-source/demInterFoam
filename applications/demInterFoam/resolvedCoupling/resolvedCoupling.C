@@ -19,6 +19,10 @@
 #include "reconstructionSchemes.H"
 #include "cutFacePLIC.H"
 #include "SquareMatrix.H"
+#include "zoneDistribute.H"
+#include "cyclicPolyPatch.H"
+#include "processorPolyPatch.H"
+#include "processorCyclicPolyPatch.H"
 
 // * * * * * * * * * * * * * * * * Constructor * * * * * * * * * * * * * * * //
 
@@ -1056,12 +1060,51 @@ void Foam::resolvedCoupling::paraboloidCurvature
     K = 0;
     boolList hasK(mesh_.nCells(), false);
 
-    DynamicList<label> stencil;
-    labelHashSet seen;
-
     const scalarField& lam = lambda_.primitiveField();
     const scalar sinT = Foam::sin(theta_);
     const scalar cosT = Foam::cos(theta_);
+
+    // Point-neighbour stencil across processor and cyclic boundaries
+    // (zoneDistribute, as plicRDF): facet centres are transformed to the
+    // side of the cell being fitted
+    zoneDistribute& exchange = zoneDistribute::New(mesh_);
+    boolList zone(isIface);
+    exchange.setUpCommforZone(zone, true);
+    const Map<vector> mapCentre(exchange.getDatafromOtherProc(zone, fc));
+    const Map<vector> mapNormal(exchange.getDatafromOtherProc(zone, fn));
+    const Map<vector> mapCC(exchange.getDatafromOtherProc(zone, mesh_.C()));
+    const Map<scalar> mapLam(exchange.getDatafromOtherProc(zone, lambda_));
+    const labelListList& gStencil = exchange.getStencil();
+    const globalIndex& gNum = exchange.globalNumbering();
+
+    // Periodic images: a stencil cell seen across a cyclic or
+    // processorCyclic patch arrives with untransformed coordinates. Shift it
+    // by the combination of domain periods (bounding-box spans) that brings
+    // its centre next to the fitted cell; for ordinary neighbours the zero
+    // shift wins. Covers translationally periodic boxes in serial and
+    // parallel (zoneDistribute's cyclic handling misses processorCyclic, and
+    // blockMesh cyclics report no separation vector).
+    DynamicList<vector> shifts;
+    {
+        bool hasCyclic = false;
+        for (const polyPatch& pp : mesh_.boundaryMesh())
+        {
+            if (isA<cyclicPolyPatch>(pp) || isA<processorCyclicPolyPatch>(pp))
+            {
+                hasCyclic = true;
+            }
+        }
+        Pstream::reduceOr(hasCyclic);
+        const boundBox bb(mesh_.points(), true);
+        const vector L(bb.span());
+        const label nS = hasCyclic ? 1 : 0;
+        for (label a = -nS; a <= nS; ++a)
+        for (label b = -nS; b <= nS; ++b)
+        for (label d = -nS; d <= nS; ++d)
+        {
+            shifts.append(vector(a*L.x(), b*L.y(), d*L.z()));
+        }
+    }
 
     forAll(isIface, celli)
     {
@@ -1087,19 +1130,6 @@ void Foam::resolvedCoupling::paraboloidCurvature
         e1 /= mag(e1);
         const vector e2(n ^ e1);
 
-        // Point-neighbour stencil
-        seen.clear();
-        stencil.clear();
-        for (const label pi : cellPoints[celli])
-        {
-            for (const label cj : pointCells[pi])
-            {
-                if (cj != celli && seen.insert(cj))
-                {
-                    stencil.append(cj);
-                }
-            }
-        }
 
         // Normal equations for z = a0 x + a1 y + a2 x^2 + a3 y^2 + a4 x y
         SquareMatrix<scalar> A(5, Zero);
@@ -1109,14 +1139,36 @@ void Foam::resolvedCoupling::paraboloidCurvature
         // contact-angle ghost points near particles
         DynamicList<point> pts;
         DynamicList<scalar> wts;
-        for (const label cj : stencil)
+        const label gSelf = gNum.toGlobal(celli);
+        for (const label gIdx : gStencil[celli])
         {
-            if (!isIface[cj] || mag(fn[cj]) < VSMALL || lam[cj] >= 0.5)
+            if (gIdx == gSelf)
             {
                 continue;
             }
-            pts.append(fc[cj]);
-            wts.append(Foam::pow(mag(fn[cj]), 0.25));
+            const vector nj(exchange.getValue(fn, mapNormal, gIdx));
+            if
+            (
+                mag(nj) < VSMALL
+             || exchange.getValue(lambda_, mapLam, gIdx) >= 0.5
+            )
+            {
+                continue;
+            }
+            const point Cj(exchange.getValue(mesh_.C(), mapCC, gIdx));
+            vector best(Zero);
+            scalar dBest = GREAT;
+            for (const vector& s : shifts)
+            {
+                const scalar dd = magSqr(Cj + s - mesh_.C()[celli]);
+                if (dd < dBest)
+                {
+                    dBest = dd;
+                    best = s;
+                }
+            }
+            pts.append(exchange.getValue(fc, mapCentre, gIdx) + best);
+            wts.append(Foam::pow(mag(nj), 0.25));
         }
 
         if (contactGhost_)
@@ -1293,6 +1345,24 @@ void Foam::resolvedCoupling::paraboloidCurvature
         if (hasK[o] && hasK[nb]) Kf[facei] = 0.5*(K[o] + K[nb]);
         else if (hasK[o]) Kf[facei] = K[o];
         else if (hasK[nb]) Kf[facei] = K[nb];
+    }
+    // Coupled (cyclic, processor) faces: same rule with the neighbour's K
+    {
+        surfaceScalarField::Boundary& Kfb = KfPtr_->boundaryFieldRef();
+        forAll(mesh_.boundary(), patchi)
+        {
+            const fvPatch& pp = mesh_.boundary()[patchi];
+            if (!pp.coupled()) continue;
+            const scalarField KN(Kc_.boundaryField()[patchi].patchNeighbourField());
+            const labelUList& fcl = pp.faceCells();
+            forAll(fcl, i)
+            {
+                const scalar Ko = K[fcl[i]];
+                const bool ho = hasK[fcl[i]], hn = (KN[i] != 0);
+                Kfb[patchi][i] =
+                    (ho && hn) ? 0.5*(Ko + KN[i]) : (ho ? Ko : (hn ? KN[i] : 0));
+            }
+        }
     }
 }
 
@@ -1699,6 +1769,69 @@ Foam::resolvedCoupling::surfaceTensionForce
                 if (n)
                 {
                     af[facei] = min(max(s/n, 0.0), 1.0);
+                }
+            }
+
+            // Coupled faces: the neighbour plane comes through
+            // patchNeighbourField (transformed), placed relative to the
+            // neighbour cell centre C_P + delta
+            // Local copies with coupled boundary values exchanged
+            // (processor patchNeighbourField returns the stored values)
+            volVectorField relC("relC", fc - mesh_.C());
+            relC.correctBoundaryConditions();
+            volVectorField fnC("fnC", fn);
+            fnC.correctBoundaryConditions();
+            const volScalarField isIf
+            (
+                IOobject("isIf", mesh_.time().timeName(), mesh_),
+                mesh_,
+                dimensionedScalar(dimless, Zero),
+                fvPatchFieldBase::calculatedType()
+            );
+            {
+                volScalarField& isIfRef = const_cast<volScalarField&>(isIf);
+                forAll(isI, ci) isIfRef[ci] = isI[ci] ? 1 : 0;
+                isIfRef.correctBoundaryConditions();
+            }
+            surfaceScalarField::Boundary& afb = tAf.ref().boundaryFieldRef();
+            forAll(mesh_.boundary(), patchi)
+            {
+                const fvPatch& pp = mesh_.boundary()[patchi];
+                if (!pp.coupled()) continue;
+                const vectorField nN(fnC.boundaryField()[patchi].patchNeighbourField());
+                const vectorField rN(relC.boundaryField()[patchi].patchNeighbourField());
+                const scalarField iN(isIf.boundaryField()[patchi].patchNeighbourField());
+                const vectorField dlt(pp.delta());
+                const labelUList& fcl = pp.faceCells();
+                const scalarField& mSb = pp.magSf();
+                forAll(fcl, i)
+                {
+                    const label facei = pp.start() + i;
+                    const label ci = fcl[i];
+                    scalar s = 0;
+                    label n = 0;
+                    if (isI[ci] && mag(fn[ci]) > VSMALL)
+                    {
+                        point pc(fc[ci]);
+                        if (shiftFaceFraction_ && Uc)
+                        {
+                            pc += 0.5*mesh_.time().deltaTValue()*(*Uc)[ci];
+                        }
+                        cutFace.calcSubFace(facei, fn[ci]/mag(fn[ci]), pc);
+                        s += mag(cutFace.subFaceArea())/mSb[i];
+                        ++n;
+                    }
+                    if (iN[i] > 0.5 && mag(nN[i]) > VSMALL)
+                    {
+                        const point pc(mesh_.C()[ci] + dlt[i] + rN[i]);
+                        cutFace.calcSubFace(facei, nN[i]/mag(nN[i]), pc);
+                        s += mag(cutFace.subFaceArea())/mSb[i];
+                        ++n;
+                    }
+                    if (n)
+                    {
+                        afb[patchi][i] = min(max(s/n, 0.0), 1.0);
+                    }
                 }
             }
         }
