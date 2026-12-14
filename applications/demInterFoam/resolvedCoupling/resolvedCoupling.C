@@ -241,6 +241,21 @@ Foam::resolvedCoupling::resolvedCoupling
     dhResolved_(dict_.getOrDefault<scalar>("dhResolved", 5.0)),
     smoothBlend_(dict_.getOrDefault<bool>("smoothBlend", false)),
     kernelDiameters_(dict_.getOrDefault<scalar>("kernelDiameters", 3.0)),
+    kernelMethod_(dict_.getOrDefault<word>("kernel", "gaussian")),
+    nSmoothSteps_(dict_.getOrDefault<label>("nSmoothSteps", 2)),
+    smoothSolverDict_
+    (
+        dict_.subOrEmptyDict("smoothSolver").size()
+      ? dict_.subOrEmptyDict("smoothSolver")
+      : dictionary
+        (
+            IStringStream
+            (
+                "solver PCG; preconditioner DIC; tolerance 1e-10; relTol 0;"
+            )()
+        )
+    ),
+    pCell_(),
     paraboloidAlphaTol_(dict_.getOrDefault<scalar>("paraboloidAlphaTol", 0.05)),
     wallMirror_(dict_.getOrDefault<bool>("wallMirror", true)),
     retraction_(dict_.getOrDefault<scalar>("surfaceRetraction", 0.3)),
@@ -287,6 +302,11 @@ Foam::resolvedCoupling::resolvedCoupling
     UfP_(),
     unresolvedCapillary_(dict_.getOrDefault<bool>("unresolvedCapillary", true)),
     dragCd_(dict_.getOrDefault<word>("dragCd", "CliftGauvin")),
+    dynamicCA_(dict_.getOrDefault<bool>("dynamicContactAngle", false)),
+    cvLogRatio_(dict_.getOrDefault<scalar>("coxVoinovLogRatio", 10)),
+    muL_(dict_.getOrDefault<scalar>("liquidViscosity", -1)),
+    thetaD_(),
+    thetaR_(),
     fCapF_
     (
         IOobject("fCapUnresolved", mesh.time().timeName(), mesh),
@@ -426,6 +446,7 @@ void Foam::resolvedCoupling::updateSolidFraction()
 {
     gatherParticles();
     computeRegimeWeights();
+    updateDynamicAngles();
 
     const vectorField& C = mesh_.C();
     scalarField& lam = lambda_.primitiveFieldRef();
@@ -448,13 +469,10 @@ void Foam::resolvedCoupling::updateSolidFraction()
         // than the sphere; retracting the solid-fraction sphere compensates
         // (cf. Breugem 2012)
         scalar R = 0.5*pk.d;
-        if (retraction_ > 0)
+        if (retraction_ > 0 && k < hP_.size())
         {
-            const label c0 = mesh_.findCell(pk.x);
-            scalar h = GREAT;
-            if (c0 >= 0) h = Foam::cbrt(mesh_.V()[c0]);
-            reduce(h, minOp<scalar>());
-            if (h < GREAT) R = max(R - retraction_*h, 0.5*R);
+            // Local cell size from computeRegimeWeights (already reduced)
+            R = max(R - retraction_*hP_[k], 0.5*R);
         }
 
         // Point particles carry no immersed boundary; blended ones a scaled
@@ -754,8 +772,6 @@ void Foam::resolvedCoupling::extrapolateAlphaImpl(volScalarField& alpha1)
 
     labelList order(sortedOrder(key));
 
-    const scalar sinT = Foam::sin(theta_);
-    const scalar cosT = Foam::cos(theta_);
 
     if (extrapolationModel_ == "fujita")
     {
@@ -806,7 +822,7 @@ void Foam::resolvedCoupling::extrapolateAlphaImpl(volScalarField& alpha1)
                     max
                     (
                         a[celli]
-                      + dTau*(-conv + cosT*mag(gradAlpha[celli])),
+                      + dTau*(-conv + Foam::cos(thetaP(owner_[celli]))*mag(gradAlpha[celli])),
                         scalar(0)
                     ),
                     scalar(1)
@@ -838,7 +854,7 @@ void Foam::resolvedCoupling::extrapolateAlphaImpl(volScalarField& alpha1)
             if (mag(mt) > 0.01/h)
             {
                 const vector t(mt/mag(mt));
-                e = sinT*n + cosT*t;
+                e = Foam::sin(thetaP(owner_[celli]))*n + Foam::cos(thetaP(owner_[celli]))*t;
             }
 
             scalar sw = 0, sa = 0;
@@ -992,6 +1008,14 @@ void Foam::resolvedCoupling::correctVelocity
         const scalar pi = constant::mathematical::pi;
         forAll(particles_, k)
         {
+            // Diagnostic only; point particles have no resolved surface.
+            // The reduce below must still be called on every processor.
+            if (k < wResolved_.size() && wResolved_[k] <= 0)
+            {
+                vector Fk(Zero);
+                reduce(Fk, sumOp<vector>());
+                continue;
+            }
             const particleInfo& pk = particles_[k];
             const label c0 = mesh_.findCell(pk.x);
             scalar h = hMin_;
@@ -1149,8 +1173,6 @@ void Foam::resolvedCoupling::paraboloidCurvature
     boolList hasK(mesh_.nCells(), false);
 
     const scalarField& lam = lambda_.primitiveField();
-    const scalar sinT = Foam::sin(theta_);
-    const scalar cosT = Foam::cos(theta_);
 
     // Point-neighbour stencil across processor and cyclic boundaries
     // (zoneDistribute, as plicRDF): facet centres are transformed to the
@@ -1340,7 +1362,7 @@ void Foam::resolvedCoupling::paraboloidCurvature
                 }
                 mt /= mag(mt);
                 // Direction in the wetting interface, pointing into the fluid
-                const vector e(sinT*ns + cosT*mt);
+                const vector e(Foam::sin(thetaP(k))*ns + Foam::cos(thetaP(k))*mt);
                 pts.append(q);
                 wts.append(w0);
                 pts.append(q - h*e);
@@ -1581,8 +1603,6 @@ Foam::resolvedCoupling::surfaceTensionForce
         //   m = -cos(theta) n_s + sin(theta) t,
         // n_s the outward particle normal, t the unit tangential part of the
         // current interface normal (pointing towards the liquid)
-        const scalar sinT = Foam::sin(theta_);
-        const scalar cosT = Foam::cos(theta_);
         const vectorField& Cf = mesh_.Cf().primitiveField();
         vectorField& nf = nHatfv.primitiveFieldRef();
         const scalarField& magGrad = mag(gradAlphaf)().primitiveField();
@@ -1639,7 +1659,7 @@ Foam::resolvedCoupling::surfaceTensionForce
             {
                 continue;
             }
-            nf[facei] = -cosT*n + sinT*mt/mag(mt);
+            nf[facei] = -Foam::cos(thetaP(kBest))*n + Foam::sin(thetaP(kBest))*mt/mag(mt);
         }
     }
 
@@ -2116,6 +2136,10 @@ void Foam::resolvedCoupling::contactLineForce
 
     forAll(particles_, k)
     {
+        if (k < wResolved_.size() && wResolved_[k] <= 0)
+        {
+            continue;
+        }
         const particleInfo& pk = particles_[k];
         const scalar R = 0.5*pk.d;
 
@@ -2192,12 +2216,12 @@ void Foam::resolvedCoupling::contactLineForce
                 // angle by L cos(theta)/Rm towards the liquid side.
                 const scalar sgn = (a1 > a0 ? 1.0 : -1.0);
                 const scalar L =
-                    (rS - R)/max(Foam::sin(theta_), scalar(0.2));
+                    (rS - R)/max(Foam::sin(thetaP(k)), scalar(0.2));
                 const scalar th = min
                 (
                     max
                     (
-                        thS - sgn*L*Foam::cos(theta_)/(0.5*(R + rS)),
+                        thS - sgn*L*Foam::cos(thetaP(k))/(0.5*(R + rS)),
                         scalar(0)
                     ),
                     pi
@@ -2220,7 +2244,7 @@ void Foam::resolvedCoupling::contactLineForce
                 const vector t(sgn*eTh);
                 const vector nu
                 (
-                    Foam::sin(theta_)*n + Foam::cos(theta_)*t
+                    Foam::sin(thetaP(k))*n + Foam::cos(thetaP(k))*t
                 );
 
                 const scalar dl = R*Foam::sin(th)*dPhi;
@@ -2271,7 +2295,6 @@ void Foam::resolvedCoupling::energyCapillaryForce
     interpolationCellPoint<vector> gI(gradAlpha);
 
     const scalar pi = constant::mathematical::pi;
-    const scalar cosT = Foam::cos(theta_);
 
     forAll(particles_, k)
     {
@@ -2333,7 +2356,7 @@ void Foam::resolvedCoupling::energyCapillaryForce
         }
         reduce(dAsl, sumOp<vector>());
 
-        F[k] = -sigma_*(dAlg - cosT*dAsl);
+        F[k] = -sigma_*(dAlg - Foam::cos(thetaP(k))*dAsl);
         Info<< "energyCapillaryForce: particle " << k
             << " dAlg = " << dAlg << " dAsl = " << dAsl
             << " F = " << F[k] << endl;

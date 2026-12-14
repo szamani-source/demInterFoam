@@ -9,8 +9,10 @@ Description
     OpenFOAM's PairCollision builds cell-based interaction lists whose cost
     grows like (interaction distance / cell size)^3 per cell, which is
     prohibitive when particles span many cells. This model instead uses:
-      - particle-particle: direct pair search over the parcels (O(N^2),
-        fine for up to a few hundred resolved particles);
+      - particle-particle: uniform bin grid of cell size d_max (O(N);
+        thousands of particles);
+      - optional contactPatches: non-wall patches (e.g. an inlet) that
+        particles also collide with;
       - particle-wall: nearest wall face from an octree of wall faces.
     Contact law: linear spring-dashpot in the normal direction (stiffness
     kn, restitution e), Coulomb-limited viscous tangential friction (mu),
@@ -37,6 +39,9 @@ Description
 #include "CollisionModel.H"
 #include "indexedOctree.H"
 #include "treeDataFace.H"
+#include <unordered_map>
+#include <vector>
+#include <cmath>
 #include "Random.H"
 
 namespace Foam
@@ -64,9 +69,16 @@ class SphereContact
         {
             const polyMesh& mesh = this->owner().mesh();
             DynamicList<label> faces;
+            const wordList extra
+            (
+                this->coeffDict().template getOrDefault<wordList>
+                (
+                    "contactPatches", wordList()
+                )
+            );
             for (const polyPatch& pp : mesh.boundaryMesh())
             {
-                if (isA<wallPolyPatch>(pp))
+                if (isA<wallPolyPatch>(pp) || extra.found(pp.name()))
                 {
                     forAll(pp, i)
                     {
@@ -90,6 +102,65 @@ class SphereContact
                     3.0
                 )
             );
+        }
+
+        //- Call f(p1, p2) for every pair closer than R1 + R2 + extra,
+        //  using a uniform bin grid (O(N) for uniform sizes)
+        template<class PType, class F>
+        static void forNearPairs
+        (
+            std::vector<PType*>& ps,
+            const scalar extraMax,
+            F&& f
+        )
+        {
+            const label n = ps.size();
+            if (n < 2) return;
+            scalar dMax = 0;
+            for (const PType* p : ps) dMax = max(dMax, p->d());
+            const scalar cs = max(dMax + extraMax, SMALL);
+            auto keyOf = [cs](const vector& x, long& i, long& j, long& k)
+            {
+                i = long(std::floor(x.x()/cs));
+                j = long(std::floor(x.y()/cs));
+                k = long(std::floor(x.z()/cs));
+            };
+            auto hashOf = [](long i, long j, long k)
+            {
+                return (i*73856093L) ^ (j*19349663L) ^ (k*83492791L);
+            };
+            std::unordered_map<long, std::vector<label>> bins;
+            bins.reserve(2*n);
+            std::vector<long> I(n), J(n), K(n);
+            for (label a = 0; a < n; ++a)
+            {
+                keyOf(ps[a]->position(), I[a], J[a], K[a]);
+                bins[hashOf(I[a], J[a], K[a])].push_back(a);
+            }
+            for (label a = 0; a < n; ++a)
+            {
+                for (long di = -1; di <= 1; ++di)
+                for (long dj = -1; dj <= 1; ++dj)
+                for (long dk = -1; dk <= 1; ++dk)
+                {
+                    auto it = bins.find(hashOf(I[a] + di, J[a] + dj, K[a] + dk));
+                    if (it == bins.end()) continue;
+                    for (const label b : it->second)
+                    {
+                        // Hash collisions: check the true bin indices
+                        if
+                        (
+                            b <= a
+                         || I[b] != I[a] + di || J[b] != J[a] + dj
+                         || K[b] != K[a] + dk
+                        )
+                        {
+                            continue;
+                        }
+                        f(*ps[a], *ps[b]);
+                    }
+                }
+            }
         }
 
         scalar eta(const scalar mEff) const
@@ -201,47 +272,55 @@ public:
         bool possible = false;
         scalar mMin = GREAT;
 
-        const auto& cloud = this->owner();
-        for (const auto& p : cloud)
+        for (const auto& p : this->owner())
         {
             mMin = min(mMin, p.mass());
         }
 
         // Proximity check (travel within the step + 10% radius margin)
-        for (const auto& p1 : cloud)
+        scalar uMax = 0;
+        std::vector<const typename CloudType::parcelType*> ps;
+        for (const auto& p : this->owner())
         {
-            const scalar R1 = 0.5*p1.d();
-            const scalar reach1 = mag(p1.U())*dt + 0.1*R1;
-
+            ps.push_back(&p);
+            uMax = max(uMax, mag(p.U()));
+        }
+        for (const auto* p1 : ps)
+        {
+            if (possible) break;
+            const scalar R1 = 0.5*p1->d();
+            const scalar reach1 = mag(p1->U())*dt + 0.1*R1;
             if (treePtr_.valid())
             {
                 const pointIndexHit hit =
-                    treePtr_->findNearest(p1.position(), sqr(R1 + reach1));
+                    treePtr_->findNearest(p1->position(), sqr(R1 + reach1));
                 if (hit.hit())
                 {
                     possible = true;
-                    break;
                 }
             }
-
-            for (const auto& p2 : cloud)
-            {
-                if (&p2 <= &p1)
+        }
+        if (!possible)
+        {
+            scalar dMax = 0;
+            for (const auto* p : ps) dMax = max(dMax, p->d());
+            forNearPairs
+            (
+                ps, 2*uMax*dt + 0.1*dMax,
+                [&](const auto& p1, const auto& p2)
                 {
-                    continue;
+                    const scalar reach =
+                        (mag(p1.U()) + mag(p2.U()))*dt + 0.1*0.5*p1.d();
+                    if
+                    (
+                        mag(p1.position() - p2.position())
+                      < 0.5*(p1.d() + p2.d()) + reach
+                    )
+                    {
+                        possible = true;
+                    }
                 }
-                const scalar R2 = 0.5*p2.d();
-                const scalar reach = reach1 + mag(p2.U())*dt;
-                if (mag(p1.position() - p2.position()) < R1 + R2 + reach)
-                {
-                    possible = true;
-                    break;
-                }
-            }
-            if (possible)
-            {
-                break;
-            }
+            );
         }
 
         possible = returnReduceOr(possible);
@@ -267,15 +346,14 @@ public:
             p.torque() = Zero;
         }
 
-        // Particle-particle
-        for (auto& p1 : cloud)
-        {
-            for (auto& p2 : cloud)
+        // Particle-particle (bin grid)
+        std::vector<typename CloudType::parcelType*> ps;
+        for (auto& p : cloud) ps.push_back(&p);
+        forNearPairs
+        (
+            ps, 0,
+            [&](auto& p1, auto& p2)
             {
-                if (&p2 <= &p1)
-                {
-                    continue;
-                }
                 const scalar R1 = 0.5*p1.d();
                 const scalar R2 = 0.5*p2.d();
                 const vector dx(p2.position() - p1.position());
@@ -283,7 +361,7 @@ public:
                 const scalar overlap = R1 + R2 - dist;
                 if (overlap <= 0 || dist < VSMALL)
                 {
-                    continue;
+                    return;
                 }
                 const vector n(dx/dist);
                 const scalar m1 = p1.mass(), m2 = p2.mass();
@@ -298,7 +376,7 @@ public:
                 p1.torque() += T1;
                 p2.torque() += T2;
             }
-        }
+        );
 
         // Particle-wall
         if (treePtr_.valid())

@@ -15,6 +15,8 @@
 #include "fvcDdt.H"
 #include "fvcGrad.H"
 #include "fvmSup.H"
+#include "fvmLaplacian.H"
+#include "fvMatrices.H"
 #include "interpolationCellPoint.H"
 #include "reconstructionSchemes.H"
 #include "OFstream.H"
@@ -31,7 +33,7 @@ namespace
     (
         const Foam::GeometricField<Type, Foam::fvPatchField, Foam::volMesh>& f,
         const Foam::List<Foam::resolvedCoupling::particleInfo>& parts,
-        const Foam::fvMesh& mesh
+        const Foam::labelList& cells
     )
     {
         using namespace Foam;
@@ -40,7 +42,7 @@ namespace
         labelList found(parts.size(), Zero);
         forAll(parts, k)
         {
-            const label ci = mesh.findCell(parts[k].x);
+            const label ci = cells[k];
             if (ci >= 0)
             {
                 v[k] = fI.interpolate(parts[k].x, ci);
@@ -75,12 +77,74 @@ bool Foam::resolvedCoupling::unresolvedActive() const
 }
 
 
+Foam::scalar Foam::resolvedCoupling::coxVoinov(const scalar un) const
+{
+    const scalar Ca = muL_*mag(un)/sigma_;
+    const scalar th3 = pow3(theta_) - sign(un)*9*Ca*cvLogRatio_;
+    return min(Foam::cbrt(max(th3, 0.0)), constant::mathematical::pi);
+}
+
+
+void Foam::resolvedCoupling::updateDynamicAngles()
+{
+    thetaR_.setSize(particles_.size());
+    thetaR_ = theta_;
+    if (!dynamicCA_)
+    {
+        return;
+    }
+    liquidViscosity();
+    // Resolved particles: the contact line is taken to slide over the
+    // sphere at the particle speed along the gas normal, which is taken
+    // against gravity (liquid below the gas)
+    const scalar gm = mag(g_.value());
+    if (gm < VSMALL)
+    {
+        return;
+    }
+    const vector nUp(-g_.value()/gm);
+    forAll(particles_, k)
+    {
+        thetaR_[k] = coxVoinov(particles_[k].U & nUp);
+    }
+}
+
+
+Foam::scalar Foam::resolvedCoupling::liquidViscosity()
+{
+    if (muL_ < 0)
+    {
+        const IOdictionary tp
+        (
+            IOobject
+            (
+                "transportProperties", mesh_.time().constant(), mesh_,
+                IOobject::MUST_READ, IOobject::NO_WRITE, IOobject::NO_REGISTER
+            )
+        );
+        const wordList phases(tp.get<wordList>("phases"));
+        const dictionary& pd = tp.subDict(phases[0]);
+        muL_ = pd.get<scalar>("nu")*pd.get<scalar>("rho");
+        Info<< "resolvedCoupling: liquid viscosity " << muL_;
+        if (dynamicCA_)
+        {
+            Info<< ", dynamic contact angle (Cox-Voinov), ln(L/lambda) = "
+                << cvLogRatio_;
+        }
+        Info<< endl;
+    }
+    return muL_;
+}
+
+
 void Foam::resolvedCoupling::computeRegimeWeights()
 {
     wResolved_.setSize(particles_.size());
     wResolved_ = 1.0;
     hP_.setSize(particles_.size());
     hP_ = hMin_;
+    pCell_.setSize(particles_.size());
+    pCell_ = -1;
     if (!unresolved_)
     {
         return;
@@ -94,12 +158,20 @@ void Foam::resolvedCoupling::computeRegimeWeights()
     forAll(particles_, k)
     {
         const label celli = mesh_.findCell(particles_[k].x);
+        pCell_[k] = celli;
         if (celli >= 0)
         {
             hP[k] = Foam::cbrt(V[celli]);
         }
     }
     Pstream::listReduce(hP, minOp<scalar>());
+    // Density at each particle (for the boundary-layer check)
+    scalarList rhoP(particles_.size(), -GREAT);
+    forAll(particles_, k)
+    {
+        if (pCell_[k] >= 0) rhoP[k] = rho_[pCell_[k]];
+    }
+    Pstream::listReduce(rhoP, maxOp<scalar>());
 
     forAll(particles_, k)
     {
@@ -131,6 +203,32 @@ void Foam::resolvedCoupling::computeRegimeWeights()
                 (particles_[k].d/h >= dhResolved_*(1 - 1e-3)) ? 1.0 : 0.0;
         }
         hP_[k] = h;
+
+        // A resolved particle needs its boundary layer (thickness about
+        // d/sqrt(Re)) covered by a few cells, otherwise the drag comes out
+        // too high (wide-tank settling at Re ~2500, d/h 5: about 1.7x).
+        // Warn once per particle when d/h < 0.4 sqrt(Re).
+        if (wResolved_[k] > 0 && !reWarned_.found(particles_[k].id))
+        {
+            const scalar rhoL = gMax(rho_.primitiveField());
+            // Only in the liquid: the gas side boundary layer barely
+            // matters to the particle
+            const bool inLiquid = rhoP[k] > 0.5*rhoL;
+            const scalar Re = !inLiquid ? 0 :
+                rhoL*mag(particles_[k].U)*particles_[k].d
+               /max(liquidViscosity(), VSMALL);
+            if (particles_[k].d/h < 0.4*Foam::sqrt(Re))
+            {
+                reWarned_.insert(particles_[k].id);
+                Info<< "resolvedCoupling: WARNING particle "
+                    << particles_[k].id << " is resolved with d/h = "
+                    << particles_[k].d/h << " at Re = " << Re
+                    << "; its boundary layer needs d/h >= "
+                    << 0.4*Foam::sqrt(Re) << ". Drag will be too high;"
+                    << " refine the mesh or treat it as unresolved"
+                    << " (raise dhResolved)." << endl;
+            }
+        }
     }
 }
 
@@ -152,12 +250,28 @@ void Foam::resolvedCoupling::updateFluidFraction
     const label np = particles_.size();
 
     // Kernel cells and weights, normalised globally so that each particle
-    // deposits exactly (1 - wResolved) of its volume
+    // deposits exactly (1 - wResolved) of its volume. With the diffusion
+    // kernel each particle deposits into its own cell and the deposited
+    // fields are smoothed afterwards (cost independent of the particle
+    // count, and parallel through ordinary processor boundaries)
     kCells_.setSize(np);
     kWeights_.setSize(np);
     scalarList sumW(np, Zero);
+    const bool diffusionKernel = (kernelMethod_ == "diffusion");
     forAll(particles_, k)
     {
+        if (diffusionKernel)
+        {
+            kCells_[k].clear();
+            kWeights_[k].clear();
+            if (wResolved_[k] < 1 && pCell_[k] >= 0)
+            {
+                kCells_[k] = labelList(1, pCell_[k]);
+                kWeights_[k] = scalarField(1, 1.0);
+                sumW[k] = 1;
+            }
+            continue;
+        }
         kCells_[k].clear();
         kWeights_[k].clear();
         if (wResolved_[k] >= 1)
@@ -209,6 +323,10 @@ void Foam::resolvedCoupling::updateFluidFraction
             eps[ci] += Vp*kWeights_[k][i]/V[ci];
         }
     }
+    if (diffusionKernel)
+    {
+        smoothScalar(eps);
+    }
     const scalar Vdep = gSum(eps*V);
 
     alphac_.primitiveFieldRef() = max(1 - eps, alphacMin_);
@@ -243,11 +361,21 @@ void Foam::resolvedCoupling::updateFluidFraction
     }
     Pstream::listReduce(Uf, sumOp<vector>());
     Pstream::listReduce(epsF, sumOp<scalar>());
+    if (diffusionKernel)
+    {
+        // Fluid velocity seen by the particle: the velocity field smoothed
+        // over the same bandwidth, interpolated to the particle
+        volVectorField Ubar("Ubar", U);
+        smoothVector(Ubar.primitiveFieldRef());
+        Ubar.correctBoundaryConditions();
+        Uf = pointValues(Ubar, particles_, pCell_);
+        epsF = pointValues(alphac_, particles_, pCell_);
+    }
     // Density and viscosity at the particle itself, not kernel averages: a
     // kernel several cells wide would let a particle in air feel the water
     // below the free surface
-    rhoF = pointValues(rho_, particles_, mesh_);
-    muF = pointValues(mu, particles_, mesh_);
+    rhoF = pointValues(rho_, particles_, pCell_);
+    muF = pointValues(mu, particles_, pCell_);
 
     beta_k_.setSize(np);
     UfP_ = Uf;
@@ -276,6 +404,11 @@ void Foam::resolvedCoupling::updateFluidFraction
             K[ci] += kc;
             KU[ci] += kc*particles_[k].U;
         }
+    }
+    if (diffusionKernel)
+    {
+        smoothScalar(K);
+        smoothVector(KU);
     }
     forAll(K, ci)
     {
@@ -365,6 +498,15 @@ void Foam::resolvedCoupling::addUnresolvedForces
     scalar rhoL = gMax(rho_.primitiveField());
     scalar rhoG = gMin(rho_.primitiveField());
 
+    // Liquid viscosity for the dynamic contact angle: from the first phase
+    // in transportProperties unless given
+    if (dynamicCA_)
+    {
+        liquidViscosity();
+    }
+    thetaD_.setSize(np);
+    thetaD_ = theta_;
+
     // Interface plane nearest each particle: signed distance s of the
     // centre from the PLIC plane (positive towards the gas) and the gas
     // normal. Searched over the particle's kernel cells, then the closest
@@ -392,9 +534,22 @@ void Foam::resolvedCoupling::addUnresolvedForces
         {
             if (wResolved_[k] >= 1) continue;
             const point& x = particles_[k].x;
-            forAll(kCells_[k], i)
+            labelList search(kCells_[k]);
+            if (kernelMethod_ == "diffusion" && pCell_[k] >= 0)
             {
-                const label ci = kCells_[k][i];
+                labelHashSet nb;
+                for (const label pi : mesh_.cellPoints()[pCell_[k]])
+                {
+                    for (const label cj : mesh_.pointCells()[pi])
+                    {
+                        nb.insert(cj);
+                    }
+                }
+                search = nb.sortedToc();
+            }
+            forAll(search, i)
+            {
+                const label ci = search[i];
                 // Interface lying on a face between a full and an empty
                 // cell: no PLIC facet, the face itself is the plane
                 if (alpha[ci] >= 0.5)
@@ -489,10 +644,15 @@ void Foam::resolvedCoupling::addUnresolvedForces
         }
     }
     Pstream::listReduce(Uf, sumOp<vector>());
-    gP = pointValues(gradP, particles_, mesh_);
-    const List<vector> gPdyn(pointValues(gradPdyn, particles_, mesh_));
+    gP = pointValues(gradP, particles_, pCell_);
+    const List<vector> gPdyn(pointValues(gradPdyn, particles_, pCell_));
     Pstream::listReduce(DUf, sumOp<vector>());
-    rhoF = pointValues(rho_, particles_, mesh_);
+    if (kernelMethod_ == "diffusion")
+    {
+        if (UfP_.size() == np) Uf = UfP_;
+        DUf = pointValues(dUdt, particles_, pCell_);
+    }
+    rhoF = pointValues(rho_, particles_, pCell_);
 
     if (rhoPrev_.size() != np)
     {
@@ -546,8 +706,18 @@ void Foam::resolvedCoupling::addUnresolvedForces
             rhoAM = rhoEff;
             // Meniscus slope at the contact line from the contact angle
             // (theta through the liquid); positive pushes towards the gas
+            // Contact angle: static, or Cox-Voinov from the contact-line
+            // speed. The line slides over the sphere as the centre moves
+            // along the gas normal relative to the liquid: un < 0 moves
+            // the particle into the liquid, so the liquid advances.
+            scalar th = theta_;
+            if (dynamicCA_)
+            {
+                th = coxVoinov((v - Uf[k]) & nG[k]);
+            }
+            thetaD_[k] = th;
             const scalar Fn =
-                -2*pi*R*sigma_*Foam::sin(phi)*Foam::sin(phi + theta_);
+                -2*pi*R*sigma_*Foam::sin(phi)*Foam::sin(phi + th);
             Fcap_[k] = Fn*nG[k];
             capPhi_[k] = phi;
         }
@@ -592,7 +762,7 @@ void Foam::resolvedCoupling::addUnresolvedForces
                    /word("capillary_" + mesh_.time().timeName() + ".dat")
                 )
             );
-            capOs() << "# t id z sCut phiDeg Fcapx Fcapy Fcapz Fpz" << nl;
+            capOs() << "# t id z sCut phiDeg Fcapx Fcapy Fcapz thetaDeg" << nl;
         }
         forAll(particles_, k)
         {
@@ -600,7 +770,8 @@ void Foam::resolvedCoupling::addUnresolvedForces
             capOs() << mesh_.time().value() << ' ' << particles_[k].id << ' '
                 << particles_[k].x.z() << ' ' << sCut[k] << ' '
                 << radToDeg(capPhi_[k]) << ' ' << Fcap_[k].x() << ' '
-                << Fcap_[k].y() << ' ' << Fcap_[k].z() << nl;
+                << Fcap_[k].y() << ' ' << Fcap_[k].z() << ' '
+                << radToDeg(thetaD_[k]) << nl;
         }
     }
 
@@ -618,7 +789,75 @@ void Foam::resolvedCoupling::addUnresolvedForces
             fc[ci] += wU*Fcap_[k]*kWeights_[k][i]/V[ci];
         }
     }
+    if (kernelMethod_ == "diffusion")
+    {
+        smoothVector(fc);
+    }
     fCapF_.correctBoundaryConditions();
+}
+
+
+// Diffusion smoothing (Sun & Xiao 2015): implicit pseudo-time diffusion with
+// unit diffusivity over T = b^2/2, so that a point deposit spreads into a
+// Gaussian of standard deviation b. Zero-gradient boundaries conserve the
+// integral. Works across processor and cyclic boundaries like any field.
+Foam::scalar Foam::resolvedCoupling::smoothingBandwidth() const
+{
+    scalar dMax = 0;
+    forAll(particles_, k)
+    {
+        if (wResolved_[k] < 1) dMax = max(dMax, particles_[k].d);
+    }
+    const scalar hMean = Foam::cbrt(gAverage(mesh_.V()));
+    return 0.5*max(kernelCells_*hMean, kernelDiameters_*dMax);
+}
+
+
+void Foam::resolvedCoupling::smoothScalar(scalarField& f) const
+{
+    const scalar b = smoothingBandwidth();
+    const scalar dT = 0.5*sqr(b)/max(nSmoothSteps_, label(1));
+    volScalarField phi
+    (
+        IOobject("smoothS", mesh_.time().timeName(), mesh_),
+        mesh_,
+        dimensionedScalar(dimless, Zero),
+        fvPatchFieldBase::zeroGradientType()
+    );
+    phi.primitiveFieldRef() = f;
+    phi.correctBoundaryConditions();
+    const dimensionedScalar rT("rT", dimless/dimArea, 1.0/dT);
+    for (label i = 0; i < nSmoothSteps_; ++i)
+    {
+        const volScalarField phi0("phi0", phi);
+        fvScalarMatrix eq(fvm::Sp(rT, phi) - fvm::laplacian(phi) == rT*phi0);
+        eq.solve(smoothSolverDict_);
+    }
+    f = phi.primitiveField();
+}
+
+
+void Foam::resolvedCoupling::smoothVector(vectorField& f) const
+{
+    const scalar b = smoothingBandwidth();
+    const scalar dT = 0.5*sqr(b)/max(nSmoothSteps_, label(1));
+    volVectorField phi
+    (
+        IOobject("smoothV", mesh_.time().timeName(), mesh_),
+        mesh_,
+        dimensionedVector(dimless, Zero),
+        fvPatchFieldBase::zeroGradientType()
+    );
+    phi.primitiveFieldRef() = f;
+    phi.correctBoundaryConditions();
+    const dimensionedScalar rT("rT", dimless/dimArea, 1.0/dT);
+    for (label i = 0; i < nSmoothSteps_; ++i)
+    {
+        const volVectorField phi0("phi0", phi);
+        fvVectorMatrix eq(fvm::Sp(rT, phi) - fvm::laplacian(phi) == rT*phi0);
+        eq.solve(smoothSolverDict_);
+    }
+    f = phi.primitiveField();
 }
 
 

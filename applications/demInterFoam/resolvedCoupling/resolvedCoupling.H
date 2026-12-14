@@ -243,6 +243,14 @@ private:
         //- Minimum kernel width in particle diameters (semi-resolved)
         scalar kernelDiameters_;
 
+        //- Kernel: gaussian (per particle) or diffusion (deposit + smooth)
+        word kernelMethod_;
+        label nSmoothSteps_;
+        dictionary smoothSolverDict_;
+
+        //- Cell holding each particle on this processor (-1 elsewhere)
+        labelList pCell_;
+
         //- Cells with alpha outside [tol, 1-tol] are left out of the paraboloid fit
         scalar paraboloidAlphaTol_;
 
@@ -302,9 +310,42 @@ private:
 
         //- Single-particle drag curve in the Di Felice model
         word dragCd_;
+
+        //- Dynamic contact angle (Cox-Voinov) for the sub-cell capillary
+        //  force: theta_d^3 = theta_s^3 +- 9 Ca ln(L/lambda)
+        bool dynamicCA_;
+        scalar cvLogRatio_;
+        scalar muL_;
+        scalarList thetaD_;
+
+        //- Contact angle of resolved particle k this step (Cox-Voinov when
+        //  dynamicContactAngle is on, else the static angle)
+        scalarList thetaR_;
+        scalar thetaP(const label k) const
+        {
+            return (k >= 0 && k < thetaR_.size()) ? thetaR_[k] : theta_;
+        }
+
+        //- Cox-Voinov angle for a contact-line normal speed un (un < 0:
+        //  liquid advancing over the solid)
+        scalar coxVoinov(const scalar un) const;
+
+        //- Update thetaR_ from the particle velocities
+        void updateDynamicAngles();
+
+        //- Liquid viscosity (first phase in transportProperties)
+        scalar liquidViscosity();
+
+        //- Particles already warned of an under-resolved boundary layer
+        labelHashSet reWarned_;
         volVectorField fCapF_;
         List<vector> Fcap_;
         scalarList capPhi_;
+
+        //- Diffusion smoothing of deposited fields
+        scalar smoothingBandwidth() const;
+        void smoothScalar(scalarField& f) const;
+        void smoothVector(vectorField& f) const;
 
         //- Di Felice drag coefficient beta (kg/s)
         scalar dragCoeff
