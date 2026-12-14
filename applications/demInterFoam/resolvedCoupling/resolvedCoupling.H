@@ -166,6 +166,19 @@ private:
     //- Number of layers mu is extended away from interface cells
     label nMuLayers_;
 
+    //- Conserve the liquid volume outside the solid after extrapolation
+    bool conserveVolume_;
+
+    //- Reference liquid volume outside the solid (negative: unset)
+    scalar Vliq0_;
+
+    //- Copy the extrapolated alpha into alpha.oldTime() (advection base)
+    bool syncOldTime_;
+
+    //- Correct alpha in fluid interface cells so that the liquid volume
+    //  outside the solid matches the reference (minus boundary outflow)
+    void conserveLiquidVolume(volScalarField& alpha1);
+
     //- Face volume fraction in the force: linear, advective or geometric
     word faceFraction_;
 
@@ -247,6 +260,9 @@ public:
 
         //- Impose contact angle by extrapolating alpha into the particles
         void extrapolateAlpha(volScalarField& alpha1);
+
+        //- Extrapolation only (no volume correction)
+        void extrapolateAlphaImpl(volScalarField& alpha1);
 
         //- Impose rigid-body motion, compute force/torque, project
         void correctVelocity

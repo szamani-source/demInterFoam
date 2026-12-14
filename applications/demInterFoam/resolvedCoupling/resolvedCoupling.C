@@ -146,6 +146,9 @@ Foam::resolvedCoupling::resolvedCoupling
         dimensionedScalar(dimPressure, Zero)
     ),
     nMuLayers_(dict_.getOrDefault<label>("nMuLayers", 3)),
+    conserveVolume_(dict_.getOrDefault<bool>("conserveLiquidVolume", true)),
+    Vliq0_(-1),
+    syncOldTime_(dict_.getOrDefault<bool>("syncOldTime", true)),
     faceFraction_(dict_.getOrDefault<word>("faceFraction", "geometric")),
     hybridU_(dict_.getOrDefault<scalar>("hybridVelocity", 1e-3)),
     particleCapForce_
@@ -489,6 +492,108 @@ Foam::resolvedCoupling::ibSource(volVectorField& U) const
 
 
 void Foam::resolvedCoupling::extrapolateAlpha(volScalarField& alpha1)
+{
+    extrapolateAlphaImpl(alpha1);
+    if (conserveVolume_ && !particles_.empty())
+    {
+        conserveLiquidVolume(alpha1);
+    }
+
+    // The advection (isoAdvector and MULES) updates from alpha1.oldTime(),
+    // which was stored at ++runTime, i.e. before this extrapolation. Without
+    // this the update alpha^{n+1} = alpha_old - div(dVf) mixes the
+    // un-extrapolated old field with fluxes reconstructed from the
+    // extrapolated one: the extrapolation and any correction are lost and
+    // liquid volume is created or destroyed next to the particles.
+    if (syncOldTime_ && !particles_.empty() && alpha1.nOldTimes())
+    {
+        alpha1.oldTime().primitiveFieldRef() = alpha1.primitiveField();
+        alpha1.oldTime().correctBoundaryConditions();
+    }
+}
+
+
+void Foam::resolvedCoupling::conserveLiquidVolume(volScalarField& alpha1)
+{
+    const scalarField& lam = lambda_.primitiveField();
+    const scalarField& V = mesh_.V();
+    scalarField& a = alpha1.primitiveFieldRef();
+
+    // Liquid leaving through the domain boundary during the previous step
+    if (Vliq0_ >= 0 && mesh_.foundObject<surfaceScalarField>("phi"))
+    {
+        const surfaceScalarField& phi =
+            mesh_.lookupObject<surfaceScalarField>("phi");
+        scalar out = 0;
+        forAll(phi.boundaryField(), patchi)
+        {
+            const fvsPatchScalarField& pphi = phi.boundaryField()[patchi];
+            if (pphi.coupled())
+            {
+                continue;
+            }
+            const fvPatchScalarField& pa = alpha1.boundaryField()[patchi];
+            out += sum(pphi*pa);
+        }
+        reduce(out, sumOp<scalar>());
+        Vliq0_ -= out*mesh_.time().deltaT0Value();
+    }
+
+    scalar Vnow = gSum(a*(1 - lam)*V);
+    if (Vliq0_ < 0)
+    {
+        Vliq0_ = Vnow;
+        Info<< "resolvedCoupling: reference liquid volume " << Vliq0_ << endl;
+        return;
+    }
+
+    // Shift the interface along its normal by a uniform distance c:
+    // delta alpha = c |grad alpha| in fluid interface cells. Iterate to
+    // recover what clipping to [0,1] removes.
+    const scalar dV0 = Vnow - Vliq0_;
+    for (label iter = 0; iter < 3; ++iter)
+    {
+        const scalar dV = Vnow - Vliq0_;
+        if (mag(dV) < 1e-6*mag(Vliq0_))
+        {
+            break;
+        }
+        const volVectorField gradAlpha(fvc::grad(alpha1));
+        scalarField w(a.size(), Zero);
+        forAll(a, celli)
+        {
+            if (lam[celli] < 0.5 && a[celli] > 1e-3 && a[celli] < 1 - 1e-3)
+            {
+                w[celli] = mag(gradAlpha[celli]);
+            }
+        }
+        const scalar sw = gSum(w*(1 - lam)*V);
+        if (sw < VSMALL)
+        {
+            break;
+        }
+        const scalar cShift = -dV/sw;
+        forAll(a, celli)
+        {
+            if (w[celli] > 0)
+            {
+                a[celli] = min(max(a[celli] + cShift*w[celli], 0.0), 1.0);
+            }
+        }
+        Vnow = gSum(a*(1 - lam)*V);
+    }
+    alpha1.correctBoundaryConditions();
+
+    if (mag(dV0) > 0)
+    {
+        Info<< "resolvedCoupling: liquid volume correction " << -dV0
+            << " (" << -dV0/max(Vliq0_, VSMALL)*100 << " %), residual "
+            << Vnow - Vliq0_ << endl;
+    }
+}
+
+
+void Foam::resolvedCoupling::extrapolateAlphaImpl(volScalarField& alpha1)
 {
     if (particles_.empty())
     {
@@ -1750,6 +1855,14 @@ void Foam::resolvedCoupling::logEnergy(const volVectorField& U) const
             if (lam[celli] < 0.5) A += mag(fn[celli]);
         }
     }
+    scalar Vliq = 0;
+    if (mesh_.foundObject<volScalarField>("alpha.water"))
+    {
+        const scalarField& al =
+            mesh_.lookupObject<volScalarField>("alpha.water").primitiveField();
+        Vliq = sum(al*(1 - lam)*V);
+    }
+    reduce(Vliq, sumOp<scalar>());
     reduce(EK, sumOp<scalar>());
     reduce(A, sumOp<scalar>());
     reduce(Umax, maxOp<scalar>());
@@ -1769,10 +1882,10 @@ void Foam::resolvedCoupling::logEnergy(const volVectorField& U) const
                    /"resolvedCoupling"/"energy.dat"
                 )
             );
-            osPtr() << "# t EK Esurf(sigma*A) Etot maxU maxUfluid" << nl;
+            osPtr() << "# t EK Esurf(sigma*A) Etot maxU maxUfluid VliqFluid" << nl;
         }
         osPtr() << mesh_.time().value() << ' ' << EK << ' ' << sigma_*A
-            << ' ' << EK + sigma_*A << ' ' << Umax << ' ' << UmaxFluid << nl;
+            << ' ' << EK + sigma_*A << ' ' << Umax << ' ' << UmaxFluid << ' ' << Vliq << nl;
         osPtr().flush();
     }
 }
