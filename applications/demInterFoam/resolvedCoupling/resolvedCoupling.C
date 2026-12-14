@@ -243,6 +243,8 @@ Foam::resolvedCoupling::resolvedCoupling
     kernelDiameters_(dict_.getOrDefault<scalar>("kernelDiameters", 3.0)),
     paraboloidAlphaTol_(dict_.getOrDefault<scalar>("paraboloidAlphaTol", 0.01)),
     wallMirror_(dict_.getOrDefault<bool>("wallMirror", true)),
+    retraction_(dict_.getOrDefault<scalar>("surfaceRetraction", 0)),
+    projectedFitPoints_(dict_.getOrDefault<bool>("projectedFitPoints", false)),
     kernelCells_(dict_.getOrDefault<scalar>("kernelCells", 3.0)),
     alphacMin_(dict_.getOrDefault<scalar>("alphacMin", 0.3)),
     wResolved_(),
@@ -429,7 +431,20 @@ void Foam::resolvedCoupling::updateSolidFraction()
     forAll(particles_, k)
     {
         const particleInfo& pk = particles_[k];
-        const scalar R = 0.5*pk.d;
+        // Surface retraction (fraction of the local cell size): direct
+        // forcing on partially covered cells drives their fluid to the
+        // rigid velocity within a few steps, so the effective body is larger
+        // than the sphere; retracting the solid-fraction sphere compensates
+        // (cf. Breugem 2012)
+        scalar R = 0.5*pk.d;
+        if (retraction_ > 0)
+        {
+            const label c0 = mesh_.findCell(pk.x);
+            scalar h = GREAT;
+            if (c0 >= 0) h = Foam::cbrt(mesh_.V()[c0]);
+            reduce(h, minOp<scalar>());
+            if (h < GREAT) R = max(R - retraction_*h, 0.5*R);
+        }
 
         // Point particles carry no immersed boundary; blended ones a scaled
         // solid fraction
@@ -1210,7 +1225,15 @@ void Foam::resolvedCoupling::paraboloidCurvature
         {
             n = -n;
         }
-        const point& c0 = fc[celli];
+        // Fit points: facet centres, or the projection of the cell centre
+        // onto the PLIC plane (stable for thin slivers, whose facet centre
+        // sits in a cell corner far from the local surface)
+        const point c0
+        (
+            projectedFitPoints_
+          ? point(mesh_.C()[celli] - ((mesh_.C()[celli] - fc[celli]) & n)*n)
+          : point(fc[celli])
+        );
 
         // Local frame (e1, e2, n)
         vector base(1, 0, 0);
@@ -1259,7 +1282,16 @@ void Foam::resolvedCoupling::paraboloidCurvature
                     best = s;
                 }
             }
-            pts.append(exchange.getValue(fc, mapCentre, gIdx) + best);
+            if (projectedFitPoints_)
+            {
+                const vector njh(nj/mag(nj));
+                const point fj(exchange.getValue(fc, mapCentre, gIdx));
+                pts.append(Cj + best - ((Cj - fj) & njh)*njh);
+            }
+            else
+            {
+                pts.append(exchange.getValue(fc, mapCentre, gIdx) + best);
+            }
             wts.append(Foam::pow(mag(nj), 0.25));
         }
 

@@ -249,6 +249,12 @@ private:
         //- Mirror fit points through walls (90 deg wall contact angle)
         bool wallMirror_;
 
+        //- Retraction of the solid-fraction sphere, in cells
+        scalar retraction_;
+
+        //- Paraboloid fit through cell centres projected onto the PLIC planes
+        bool projectedFitPoints_;
+
         //- Kernel width in cells (w = max(kernelCells h, d))
         scalar kernelCells_;
 
