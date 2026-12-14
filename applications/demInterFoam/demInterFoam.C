@@ -211,6 +211,7 @@ int main(int argc, char *argv[])
             << " forcing " << tc5-tc4 << endl;
         mu = mixture.mu();
         coupling.info();
+        coupling.logEnergy(U);
 
         runTime.write();
 

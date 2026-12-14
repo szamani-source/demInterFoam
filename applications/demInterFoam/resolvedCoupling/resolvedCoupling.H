@@ -151,6 +151,24 @@ private:
     //- Compute the paraboloid-fit face curvature
     void paraboloidCurvature(const volScalarField& alpha1) const;
 
+    //- Surface-force form: csf (sigma K_f snGrad(alpha)) or potential
+    //  (-alpha_f snGrad(mu), alpha_f from the advection fluxes; discrete
+    //  capillary energy formulation, step 2)
+    word forceForm_;
+
+    //- Advected volume flux (alpha*phi) and flux, for the face fractions
+    const surfaceScalarField* alphaPhiPtr_;
+    const surfaceScalarField* phiPtr_;
+
+    //- Capillary potential mu = sigma K, extended off the interface
+    mutable volScalarField muCap_;
+
+    //- Number of layers mu is extended away from interface cells
+    label nMuLayers_;
+
+    //- Face volume fraction in the force: linear, advective or geometric
+    word faceFraction_;
+
     //- Maximum particle Courant number (particle travel / cell size)
     scalar maxParticleCo_;
 
@@ -265,6 +283,20 @@ public:
 
         //- Write particle force log line
         void info() const;
+
+        //- Set the advection fluxes used for the face volume fractions
+        void setAdvectionFluxes
+        (
+            const surfaceScalarField& alphaPhi,
+            const surfaceScalarField& phi
+        )
+        {
+            alphaPhiPtr_ = &alphaPhi;
+            phiPtr_ = &phi;
+        }
+
+        //- Log the energy budget (kinetic, surface, max |U|)
+        void logEnergy(const volVectorField& U) const;
 };
 
 } // End namespace Foam

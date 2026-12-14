@@ -15,6 +15,7 @@
 #include "unitConversion.H"
 #include "interpolationCellPoint.H"
 #include "reconstructionSchemes.H"
+#include "cutFacePLIC.H"
 #include "SquareMatrix.H"
 
 // * * * * * * * * * * * * * * * * Constructor * * * * * * * * * * * * * * * //
@@ -128,6 +129,24 @@ Foam::resolvedCoupling::resolvedCoupling
         mesh,
         dimensionedScalar(dimless/dimLength, Zero)
     ),
+    forceForm_(dict_.getOrDefault<word>("surfaceForce", "csf")),
+    alphaPhiPtr_(nullptr),
+    phiPtr_(nullptr),
+    muCap_
+    (
+        IOobject
+        (
+            "muCap",
+            mesh.time().timeName(),
+            mesh,
+            IOobject::NO_READ,
+            IOobject::AUTO_WRITE
+        ),
+        mesh,
+        dimensionedScalar(dimPressure, Zero)
+    ),
+    nMuLayers_(dict_.getOrDefault<label>("nMuLayers", 3)),
+    faceFraction_(dict_.getOrDefault<word>("faceFraction", "geometric")),
     maxParticleCo_(dict_.getOrDefault<scalar>("maxParticleCo", 0.2)),
     hMin_(GREAT),
     lambda_
@@ -1206,7 +1225,126 @@ Foam::resolvedCoupling::surfaceTensionForce
     }
 
     tmp<surfaceScalarField> tF;
-    if (curvatureModel_ == "paraboloid")
+    if (forceForm_ == "potential")
+    {
+        // Discrete capillary energy formulation, step 2:
+        //   F_f = -alpha_f snGrad(mu),  mu = sigma K,
+        // alpha_f the face volume fraction of the advection step
+        // (alphaPhi/phi), so the capillary energy released equals the work
+        // done on the fluid face by face. Equals mu grad(alpha) up to the
+        // gradient -grad(alpha mu), which the pressure absorbs (p_rgh here
+        // is the physical one minus alpha mu).
+        paraboloidCurvature(alpha1);
+        const scalarField& K = Kc_.primitiveField();
+        scalarField& mu = muCap_.primitiveFieldRef();
+        boolList known(mesh_.nCells(), false);
+        const boolList& isIface =
+            mesh_.lookupObject<reconstructionSchemes>("reconstructionScheme")
+           .interfaceCell();
+        forAll(mu, celli)
+        {
+            if (isIface[celli] && K[celli] != 0)
+            {
+                mu[celli] = sigma_*K[celli];
+                known[celli] = true;
+            }
+            else
+            {
+                mu[celli] = 0;
+            }
+        }
+        // Extend mu off the interface: each layer takes the mean of its
+        // known point neighbours (constant along interface normals to first
+        // order). Beyond the band alpha_f is 0 or 1, where the force is zero
+        // or a pure gradient.
+        const labelListList& cellPoints = mesh_.cellPoints();
+        const labelListList& pointCells = mesh_.pointCells();
+        for (label layer = 0; layer < nMuLayers_; ++layer)
+        {
+            boolList newKnown(known);
+            scalarField newMu(mu);
+            forAll(mu, celli)
+            {
+                if (known[celli]) continue;
+                scalar s = 0;
+                label n = 0;
+                for (const label pi : cellPoints[celli])
+                {
+                    for (const label cj : pointCells[pi])
+                    {
+                        if (known[cj])
+                        {
+                            s += mu[cj];
+                            ++n;
+                        }
+                    }
+                }
+                if (n)
+                {
+                    newMu[celli] = s/n;
+                    newKnown[celli] = true;
+                }
+            }
+            mu = newMu;
+            known = newKnown;
+        }
+        muCap_.correctBoundaryConditions();
+
+        tmp<surfaceScalarField> tAf(fvc::interpolate(alpha1));
+        scalarField& af = tAf.ref().primitiveFieldRef();
+        const scalarField& magSf = mesh_.magSf().primitiveField();
+        if (faceFraction_ == "advective" && alphaPhiPtr_ && phiPtr_)
+        {
+            // alphaPhi/phi of the advection step (ill-conditioned as phi -> 0)
+            const scalarField& ap = alphaPhiPtr_->primitiveField();
+            const scalarField& ph = phiPtr_->primitiveField();
+            forAll(af, facei)
+            {
+                if (mag(ph[facei]) > 1e-9*magSf[facei])
+                {
+                    af[facei] = min(max(ap[facei]/ph[facei], 0.0), 1.0);
+                }
+            }
+        }
+        else if (faceFraction_ == "geometric")
+        {
+            // Wetted fraction of the face cut by the PLIC planes of the
+            // adjacent interface cells: the instantaneous rate at which
+            // isoAdvector moves liquid through the face (its dt -> 0 limit),
+            // so the energy pairing holds without dividing by small fluxes
+            const reconstructionSchemes& surf =
+                mesh_.lookupObject<reconstructionSchemes>
+                (
+                    "reconstructionScheme"
+                );
+            const boolList& isI = surf.interfaceCell();
+            const volVectorField& fn = surf.normal();
+            const volVectorField& fc = surf.centre();
+            cutFacePLIC cutFace(mesh_);
+            const labelUList& own = mesh_.owner();
+            const labelUList& nei = mesh_.neighbour();
+            forAll(af, facei)
+            {
+                scalar s = 0;
+                label n = 0;
+                for (const label ci : {own[facei], nei[facei]})
+                {
+                    if (isI[ci] && mag(fn[ci]) > VSMALL)
+                    {
+                        cutFace.calcSubFace(facei, fn[ci]/mag(fn[ci]), fc[ci]);
+                        s += mag(cutFace.subFaceArea())/magSf[facei];
+                        ++n;
+                    }
+                }
+                if (n)
+                {
+                    af[facei] = min(max(s/n, 0.0), 1.0);
+                }
+            }
+        }
+        tF = -tAf()*fvc::snGrad(muCap_);
+    }
+    else if (curvatureModel_ == "paraboloid")
     {
         paraboloidCurvature(alpha1);
         tF = dimensionedScalar("sigma", dimMass/sqr(dimTime), sigma_)
@@ -1391,6 +1529,58 @@ Foam::scalar Foam::resolvedCoupling::maxDeltaT() const
     }
     reduce(Umax, maxOp<scalar>());
     return maxParticleCo_*hMin_/Umax;
+}
+
+
+void Foam::resolvedCoupling::logEnergy(const volVectorField& U) const
+{
+    const scalarField& rho = rho_.primitiveField();
+    const scalarField& V = mesh_.V();
+    const vectorField& Uc = U.primitiveField();
+    const scalarField& lam = lambda_.primitiveField();
+    scalar EK = 0, Umax = 0, UmaxFluid = 0;
+    forAll(Uc, celli)
+    {
+        EK += 0.5*rho[celli]*magSqr(Uc[celli])*V[celli];
+        Umax = max(Umax, mag(Uc[celli]));
+        if (lam[celli] <= 0) UmaxFluid = max(UmaxFluid, mag(Uc[celli]));
+    }
+    scalar A = 0;
+    if (mesh_.foundObject<reconstructionSchemes>("reconstructionScheme"))
+    {
+        const volVectorField& fn =
+            mesh_.lookupObject<reconstructionSchemes>("reconstructionScheme")
+           .normal();
+        forAll(fn, celli)
+        {
+            if (lam[celli] < 0.5) A += mag(fn[celli]);
+        }
+    }
+    reduce(EK, sumOp<scalar>());
+    reduce(A, sumOp<scalar>());
+    reduce(Umax, maxOp<scalar>());
+    reduce(UmaxFluid, maxOp<scalar>());
+
+    static autoPtr<OFstream> osPtr;
+    if (Pstream::master())
+    {
+        if (!osPtr)
+        {
+            mkDir(mesh_.time().globalPath()/"postProcessing"/"resolvedCoupling");
+            osPtr.reset
+            (
+                new OFstream
+                (
+                    mesh_.time().globalPath()/"postProcessing"
+                   /"resolvedCoupling"/"energy.dat"
+                )
+            );
+            osPtr() << "# t EK Esurf(sigma*A) Etot maxU maxUfluid" << nl;
+        }
+        osPtr() << mesh_.time().value() << ' ' << EK << ' ' << sigma_*A
+            << ' ' << EK + sigma_*A << ' ' << Umax << ' ' << UmaxFluid << nl;
+        osPtr().flush();
+    }
 }
 
 
