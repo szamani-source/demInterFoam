@@ -6,6 +6,7 @@
       + MRF.DDt(rho, U)
       + turbulence->divDevRhoReff(rho, U)
       + coupling.ibSource(U)
+      + coupling.capillaryImplicitSource(U, alpha1)
      ==
         fvOptions(rho, U)
     );

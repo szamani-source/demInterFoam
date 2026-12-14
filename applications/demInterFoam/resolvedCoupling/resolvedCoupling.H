@@ -175,6 +175,12 @@ private:
     //- Copy the extrapolated alpha into alpha.oldTime() (advection base)
     bool syncOldTime_;
 
+    //- Weight of the semi-implicit surface-tension term (0 = off)
+    scalar stImplicit_;
+
+    //- Capillary potential: curvature (sigma K) or variational (dA_h/dalpha)
+    word muForm_;
+
     //- Correct alpha in fluid interface cells so that the liquid volume
     //  outside the solid matches the reference (minus boundary outflow)
     void conserveLiquidVolume(volScalarField& alpha1);
@@ -309,6 +315,15 @@ public:
 
         //- Implicit penalization source for the momentum equation
         tmp<fvVectorMatrix> ibSource(volVectorField& U) const;
+
+        //- Semi-implicit surface tension (Hysing 2006 type): implicit
+        //  interfacial diffusion  -div(gamma sigma dt |grad alpha|_f grad U)
+        //  restricted to fluid faces. Zero matrix when gamma = 0.
+        tmp<fvVectorMatrix> capillaryImplicitSource
+        (
+            volVectorField& U,
+            const volScalarField& alpha1
+        ) const;
 
         //- Largest time step allowed by the particle Courant number
         scalar maxDeltaT() const;

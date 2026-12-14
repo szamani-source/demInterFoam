@@ -4,6 +4,8 @@
 
 #include "resolvedCoupling.H"
 #include "fvcGrad.H"
+#include "fvcSurfaceIntegrate.H"
+#include "surfaceInterpolate.H"
 #include "fvcDiv.H"
 #include "fvcFlux.H"
 #include "fvmLaplacian.H"
@@ -149,6 +151,8 @@ Foam::resolvedCoupling::resolvedCoupling
     conserveVolume_(dict_.getOrDefault<bool>("conserveLiquidVolume", true)),
     Vliq0_(-1),
     syncOldTime_(dict_.getOrDefault<bool>("syncOldTime", true)),
+    stImplicit_(dict_.getOrDefault<scalar>("semiImplicitSurfaceTension", 0)),
+    muForm_(dict_.getOrDefault<word>("muForm", "curvature")),
     faceFraction_(dict_.getOrDefault<word>("faceFraction", "geometric")),
     hybridU_(dict_.getOrDefault<scalar>("hybridVelocity", 1e-3)),
     particleCapForce_
@@ -487,6 +491,40 @@ Foam::resolvedCoupling::ibSource(volVectorField& U) const
 
     tS.ref() += fvm::Sp(coeff, U);
     tS.ref() -= coeff*Ut_;
+    return tS;
+}
+
+
+Foam::tmp<Foam::fvVectorMatrix>
+Foam::resolvedCoupling::capillaryImplicitSource
+(
+    volVectorField& U,
+    const volScalarField& alpha1
+) const
+{
+    tmp<fvVectorMatrix> tS(new fvVectorMatrix(U, dimForce));
+    if (stImplicit_ <= 0)
+    {
+        return tS;
+    }
+    // Hysing's term sigma dt int grad_s u : grad_s v dS, with the surface
+    // delta |grad alpha| and the full gradient in place of the surface one.
+    // It is the implicit part of the capillary force linearised in the
+    // interface displacement (x^{n+1} = x^n + dt u): symmetric and
+    // dissipative, so it removes the capillary time-step limit and damps the
+    // non-gradient (parasitic) part of the explicit force.
+    const surfaceScalarField lamf(fvc::interpolate(lambda_));
+    const surfaceScalarField deltaf
+    (
+        mag(fvc::snGrad(alpha1))*pos(0.5 - lamf)
+    );
+    const dimensionedScalar coeff
+    (
+        "stCoeff",
+        dimMass/dimTime,
+        stImplicit_*sigma_*mesh_.time().deltaTValue()
+    );
+    tS.ref() -= fvm::laplacian(coeff*deltaf, U);
     return tS;
 }
 
@@ -1412,6 +1450,154 @@ Foam::resolvedCoupling::surfaceTensionForce
                 }
                 mu = muNew;
             }
+        }
+
+        if (muForm_ == "compact")
+        {
+            // Step 3 (compact): A_h = sum_c V_c sqrt(g2_c + eps^2), with
+            //   g2_c = (1/(2 V_c)) sum_f |S_f|/d_f (alpha_N - alpha_c)^2,
+            // the compact (face-difference) squared gradient, exact for a
+            // linear field on orthogonal meshes and with no odd-even null
+            // space. mu_i = sigma dA_h/dalpha_i / V_i is then a weighted
+            // face Laplacian:
+            //   dA/dalpha_N += k_f, dA/dalpha_P -= k_f,
+            //   k_f = |S_f|/d_f (alpha_N - alpha_P) (1/(2 r_P) + 1/(2 r_N)).
+            const scalar hAvg = Foam::cbrt(gAverage(mesh_.V().field()));
+            const scalar eps2 = sqr(1e-6/hAvg);
+            const labelUList& ow = mesh_.owner();
+            const labelUList& ne = mesh_.neighbour();
+            const scalarField& dc = mesh_.deltaCoeffs().primitiveField();
+            const scalarField& mSf = mesh_.magSf().primitiveField();
+            const scalarField& a = alpha1.primitiveField();
+            volScalarField rr
+            (
+                IOobject("rCompact", mesh_.time().timeName(), mesh_),
+                mesh_,
+                dimensionedScalar(dimless, Zero),
+                fvPatchFieldBase::calculatedType()
+            );
+            scalarField& r = rr.primitiveFieldRef();
+            forAll(ow, facei)
+            {
+                const scalar q = mSf[facei]*dc[facei]
+                   *sqr(a[ne[facei]] - a[ow[facei]]);
+                r[ow[facei]] += q;
+                r[ne[facei]] += q;
+            }
+            const volScalarField::Boundary& ab = alpha1.boundaryField();
+            forAll(mesh_.boundary(), patchi)
+            {
+                const fvPatch& pp = mesh_.boundary()[patchi];
+                if (!pp.coupled()) continue;
+                const scalarField aN(ab[patchi].patchNeighbourField());
+                const labelUList& fc = pp.faceCells();
+                const scalarField& dcb = pp.deltaCoeffs();
+                const scalarField& mSb = pp.magSf();
+                forAll(fc, i)
+                {
+                    r[fc[i]] += mSb[i]*dcb[i]*sqr(aN[i] - a[fc[i]]);
+                }
+            }
+            const scalarField& V = mesh_.V().field();
+            forAll(r, celli)
+            {
+                r[celli] = Foam::sqrt(0.5*r[celli]/V[celli] + eps2);
+            }
+            rr.correctBoundaryConditions();
+            mu = 0;
+            forAll(ow, facei)
+            {
+                const label o = ow[facei], nb = ne[facei];
+                const scalar k = mSf[facei]*dc[facei]*(a[nb] - a[o])
+                   *(0.5/r[o] + 0.5/r[nb]);
+                mu[nb] += k;
+                mu[o] -= k;
+            }
+            forAll(mesh_.boundary(), patchi)
+            {
+                const fvPatch& pp = mesh_.boundary()[patchi];
+                if (!pp.coupled()) continue;
+                const scalarField aN(ab[patchi].patchNeighbourField());
+                const scalarField rN(rr.boundaryField()[patchi].patchNeighbourField());
+                const labelUList& fc = pp.faceCells();
+                const scalarField& dcb = pp.deltaCoeffs();
+                const scalarField& mSb = pp.magSf();
+                forAll(fc, i)
+                {
+                    const label o = fc[i];
+                    mu[o] -= mSb[i]*dcb[i]*(aN[i] - a[o])
+                       *(0.5/r[o] + 0.5/rN[i]);
+                }
+            }
+            mu *= sigma_/V;
+            known = true;
+        }
+
+        if (muForm_ == "variational")
+        {
+            // Step 3: mu = sigma dA_h/dalpha_i, the exact derivative of the
+            // discrete area A_h = sum_c V_c |g_c| with g_c the Gauss-linear
+            // gradient of alpha. Its transpose gives
+            //   mu_i = sigma sum_f (d alpha_f/d alpha_i) (nHat_P - nHat_N).S_f
+            // i.e. the adjoint of the discrete gradient applied to the unit
+            // normal. With the face pairing of step 2 the capillary work
+            // equals -dE_h/dt term by term, so E_h is a Lyapunov function of
+            // the semi-discrete system and parasitic currents must decay.
+            const scalar hAvg = Foam::cbrt(gAverage(mesh_.V().field()));
+            const scalar eps2 = sqr(1e-6/hAvg);
+            const volVectorField g
+            (
+                fvc::surfaceIntegrate(mesh_.Sf()*linearInterpolate(alpha1))
+            );
+            vectorField nh(g.primitiveField());
+            forAll(nh, celli)
+            {
+                nh[celli] /= Foam::sqrt(magSqr(nh[celli]) + eps2);
+            }
+            const labelUList& ow = mesh_.owner();
+            const labelUList& ne = mesh_.neighbour();
+            const scalarField& wf = mesh_.weights().primitiveField();
+            const vectorField& Sfi = mesh_.Sf().primitiveField();
+            mu = 0;
+            forAll(ow, facei)
+            {
+                const label o = ow[facei], nb = ne[facei];
+                const scalar dn = ((nh[o] - nh[nb]) & Sfi[facei]);
+                mu[o] += wf[facei]*dn;
+                mu[nb] += (1 - wf[facei])*dn;
+            }
+            const volVectorField::Boundary& gb = g.boundaryField();
+            forAll(mesh_.boundary(), patchi)
+            {
+                const fvPatch& pp = mesh_.boundary()[patchi];
+                const labelUList& fc = pp.faceCells();
+                const vectorField& Sb = pp.Sf();
+                if (pp.coupled())
+                {
+                    const vectorField gN(gb[patchi].patchNeighbourField());
+                    const scalarField& wb = pp.weights();
+                    forAll(fc, i)
+                    {
+                        const vector nN
+                        (
+                            gN[i]/Foam::sqrt(magSqr(gN[i]) + eps2)
+                        );
+                        mu[fc[i]] += wb[i]*((nh[fc[i]] - nN) & Sb[i]);
+                    }
+                }
+                else
+                {
+                    forAll(fc, i)
+                    {
+                        mu[fc[i]] += (nh[fc[i]] & Sb[i]);
+                    }
+                }
+            }
+            // mu_i = sigma (dA_h/dalpha_i) / V_i: per unit volume of alpha
+            mu *= sigma_/mesh_.V().field();
+            // Sign: K = -div(nHat) for nHat towards the liquid; the adjoint
+            // sum above is +sum (nP - nN).S = -div_h^T nHat
+            known = true;
         }
 
         // Extend mu off the interface: each layer takes the mean of its
