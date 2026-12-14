@@ -1,0 +1,335 @@
+/*---------------------------------------------------------------------------*\
+    demInterFoam - unresolved (point-particle) part of the coupling
+
+    Particles with d/h below dhUnresolved are point particles: their volume
+    reduces the fluid fraction alphac through a Gaussian kernel, and they
+    exchange momentum through drag-type source terms. Between dhUnresolved
+    and dhResolved the resolved (immersed-boundary) and unresolved
+    descriptions are blended with the weight wResolved (smoothstep in d/h).
+\*---------------------------------------------------------------------------*/
+
+#include "resolvedCoupling.H"
+#include "indexedOctree.H"
+#include "treeDataCell.H"
+#include "mathematicalConstants.H"
+#include "fvcDdt.H"
+#include "fvcGrad.H"
+#include "fvmSup.H"
+
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+bool Foam::resolvedCoupling::unresolvedActive() const
+{
+    if (!unresolved_)
+    {
+        return false;
+    }
+    for (const scalar w : wResolved_)
+    {
+        if (w < 1)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+
+void Foam::resolvedCoupling::computeRegimeWeights()
+{
+    wResolved_.setSize(particles_.size());
+    wResolved_ = 1.0;
+    hP_.setSize(particles_.size());
+    hP_ = hMin_;
+    if (!unresolved_)
+    {
+        return;
+    }
+
+    const scalarField& V = mesh_.V();
+
+    // Local cell size at each particle: cube root of the containing cell's
+    // volume (min over processors)
+    scalarList hP(particles_.size(), GREAT);
+    forAll(particles_, k)
+    {
+        const label celli = mesh_.findCell(particles_[k].x);
+        if (celli >= 0)
+        {
+            hP[k] = Foam::cbrt(V[celli]);
+        }
+    }
+    Pstream::listReduce(hP, minOp<scalar>());
+
+    forAll(particles_, k)
+    {
+        const scalar h = (hP[k] < GREAT) ? hP[k] : hMin_;
+        const scalar s =
+            min
+            (
+                max
+                (
+                    (particles_[k].d/h - dhUnresolved_)
+                   /max(dhResolved_ - dhUnresolved_, SMALL),
+                    0.0
+                ),
+                1.0
+            );
+        wResolved_[k] = s*s*(3 - 2*s);
+        hP_[k] = h;
+    }
+}
+
+
+void Foam::resolvedCoupling::updateFluidFraction
+(
+    const volVectorField& U,
+    const volScalarField& mu
+)
+{
+    if (!unresolved_)
+    {
+        return;
+    }
+
+    const scalarField& V = mesh_.V();
+    const vectorField& C = mesh_.C();
+    const indexedOctree<treeDataCell>& tree = mesh_.cellTree();
+    const label np = particles_.size();
+
+    // Kernel cells and weights, normalised globally so that each particle
+    // deposits exactly (1 - wResolved) of its volume
+    kCells_.setSize(np);
+    kWeights_.setSize(np);
+    scalarList sumW(np, Zero);
+    forAll(particles_, k)
+    {
+        kCells_[k].clear();
+        kWeights_[k].clear();
+        if (wResolved_[k] >= 1)
+        {
+            continue;
+        }
+        const point& xk = particles_[k].x;
+        const scalar w = max(kernelCells_*hP_[k], particles_[k].d);
+        const scalar b = 0.5*w;
+        const scalar rCut = 2*w;
+        kCells_[k] =
+            tree.findBox(treeBoundBox(xk - vector::one*rCut, xk + vector::one*rCut));
+        kWeights_[k].setSize(kCells_[k].size());
+        forAll(kCells_[k], i)
+        {
+            const label ci = kCells_[k][i];
+            const scalar r2 = magSqr(C[ci] - xk);
+            kWeights_[k][i] =
+                (r2 < sqr(rCut)) ? V[ci]*Foam::exp(-0.5*r2/sqr(b)) : 0;
+            sumW[k] += kWeights_[k][i];
+        }
+    }
+    Pstream::listReduce(sumW, sumOp<scalar>());
+    forAll(particles_, k)
+    {
+        if (sumW[k] > VSMALL)
+        {
+            kWeights_[k] /= sumW[k];
+        }
+        else
+        {
+            kWeights_[k] = 0;
+        }
+    }
+
+    // Particle volume fraction
+    scalarField eps(mesh_.nCells(), Zero);
+    scalar Vpart = 0;
+    forAll(particles_, k)
+    {
+        const scalar d = particles_[k].d;
+        const scalar Vp =
+            (1 - wResolved_[k])*constant::mathematical::pi/6*d*d*d;
+        Vpart += Vp;
+        forAll(kCells_[k], i)
+        {
+            const label ci = kCells_[k][i];
+            eps[ci] += Vp*kWeights_[k][i]/V[ci];
+        }
+    }
+    const scalar Vdep = gSum(eps*V);
+
+    alphac_.storePrevIter();
+    alphac_.primitiveFieldRef() = max(1 - eps, alphacMin_);
+    alphac_.correctBoundaryConditions();
+
+    // Implicit drag: kernel-averaged fluid state at each particle, drag
+    // coefficient beta_k (force per relative velocity), spread with the
+    // same kernel as K = sum beta w / V and Udrag = sum beta w v / sum beta w
+    List<vector> Uf(np, Zero);
+    scalarList rhoF(np, Zero), muF(np, Zero), epsF(np, Zero);
+    forAll(particles_, k)
+    {
+        forAll(kCells_[k], i)
+        {
+            const label ci = kCells_[k][i];
+            const scalar w = kWeights_[k][i];
+            Uf[k] += w*U[ci];
+            rhoF[k] += w*rho_[ci];
+            muF[k] += w*mu[ci];
+            epsF[k] += w*alphac_[ci];
+        }
+    }
+    Pstream::listReduce(Uf, sumOp<vector>());
+    Pstream::listReduce(rhoF, sumOp<scalar>());
+    Pstream::listReduce(muF, sumOp<scalar>());
+    Pstream::listReduce(epsF, sumOp<scalar>());
+
+    beta_k_.setSize(np);
+    UfP_ = Uf;
+    scalarField& K = Kdrag_.primitiveFieldRef();
+    vectorField& Ud = Udrag_.primitiveFieldRef();
+    K = 0;
+    vectorField KU(mesh_.nCells(), Zero);
+    forAll(particles_, k)
+    {
+        beta_k_[k] = 0;
+        if (wResolved_[k] >= 1)
+        {
+            continue;
+        }
+        beta_k_[k] =
+            dragCoeff
+            (
+                particles_[k].d, mag(Uf[k] - particles_[k].U),
+                rhoF[k], muF[k], max(epsF[k], alphacMin_)
+            );
+        const scalar bk = (1 - wResolved_[k])*beta_k_[k];
+        forAll(kCells_[k], i)
+        {
+            const label ci = kCells_[k][i];
+            const scalar kc = bk*kWeights_[k][i]/V[ci];
+            K[ci] += kc;
+            KU[ci] += kc*particles_[k].U;
+        }
+    }
+    forAll(K, ci)
+    {
+        Ud[ci] = (K[ci] > VSMALL) ? KU[ci]/K[ci] : vector::zero;
+    }
+    Kdrag_.correctBoundaryConditions();
+    Udrag_.correctBoundaryConditions();
+
+    Info<< "unresolvedCoupling: unresolved volume " << Vpart
+        << " deposited " << Vdep << ", min(alphac) "
+        << gMin(alphac_.primitiveField()) << endl;
+}
+
+
+Foam::scalar Foam::resolvedCoupling::dragCoeff
+(
+    const scalar d,
+    const scalar Ur,
+    const scalar rho,
+    const scalar mu,
+    const scalar eps
+) const
+{
+    // Di Felice (1994): F = 0.5 Cd rho A eps^(2-chi) |Ur| Ur,
+    //   Cd = (0.63 + 4.8/sqrt(Re))^2, Re = eps rho |Ur| d / mu,
+    //   chi = 3.7 - 0.65 exp(-(1.5 - log10 Re)^2/2)
+    // returns beta = F/Ur (kg/s)
+    const scalar Re = max(eps*rho*Ur*d/max(mu, VSMALL), 1e-6);
+    const scalar Cd = sqr(0.63 + 4.8/Foam::sqrt(Re));
+    const scalar chi = 3.7 - 0.65*Foam::exp(-0.5*sqr(1.5 - Foam::log10(Re)));
+    const scalar A = constant::mathematical::pi/4*d*d;
+    // beta = 0.5 Cd rho A eps^(2-chi) |Ur|; as Ur -> 0 use the Stokes limit
+    // through Cd ~ 23/Re: beta -> 0.5*23*mu*A/(eps d) eps^(2-chi)
+    return 0.5*Cd*rho*A*Foam::pow(eps, 2 - chi)*max(Ur, 1e-12);
+}
+
+
+Foam::tmp<Foam::fvVectorMatrix> Foam::resolvedCoupling::unresolvedDragSource
+(
+    volVectorField& U
+) const
+{
+    tmp<fvVectorMatrix> tS(new fvVectorMatrix(U, dimForce));
+    if (!unresolved_)
+    {
+        return tS;
+    }
+    // Force on the fluid  -K (U - Udrag), implicit in U
+    tS.ref() += fvm::Sp(Kdrag_, U);
+    tS.ref() -= Kdrag_*Udrag_;
+    return tS;
+}
+
+
+void Foam::resolvedCoupling::addUnresolvedForces
+(
+    const volVectorField& U,
+    const volScalarField& p
+)
+{
+    if (!unresolved_ || particles_.empty())
+    {
+        return;
+    }
+    const label np = particles_.size();
+    const scalar dt = mesh_.time().deltaTValue();
+    const volVectorField gradP(fvc::grad(p));
+    const volVectorField dUdt(fvc::ddt(U) + (U & fvc::grad(U)));
+
+    List<vector> Uf(np, Zero), gP(np, Zero), DUf(np, Zero);
+    scalarList rhoF(np, Zero);
+    forAll(particles_, k)
+    {
+        forAll(kCells_[k], i)
+        {
+            const label ci = kCells_[k][i];
+            const scalar w = kWeights_[k][i];
+            Uf[k] += w*U[ci];
+            gP[k] += w*gradP[ci];
+            DUf[k] += w*dUdt[ci];
+            rhoF[k] += w*rho_[ci];
+        }
+    }
+    Pstream::listReduce(Uf, sumOp<vector>());
+    Pstream::listReduce(gP, sumOp<vector>());
+    Pstream::listReduce(DUf, sumOp<vector>());
+    Pstream::listReduce(rhoF, sumOp<scalar>());
+
+    if (Uprev_.size() != np)
+    {
+        Uprev_.setSize(np);
+        forAll(particles_, k) Uprev_[k] = particles_[k].U;
+    }
+
+    const scalar Cm = 0.5;
+    forAll(particles_, k)
+    {
+        if (wResolved_[k] >= 1)
+        {
+            continue;
+        }
+        const scalar d = particles_[k].d;
+        const scalar Vp = constant::mathematical::pi/6*d*d*d;
+        const vector& v = particles_[k].U;
+        const scalar bk = (k < beta_k_.size()) ? beta_k_[k] : 0;
+        const vector Fd(bk*(Uf[k] - v));
+        const vector Fp(-Vp*gP[k]);
+        const vector Fam
+        (
+            Cm*rhoF[k]*Vp*(DUf[k] - (v - Uprev_[k])/max(dt, VSMALL))
+        );
+        const vector Fu(Fd + Fp + Fam);
+        const scalar wR = wResolved_[k];
+        if (k < force_.size())
+        {
+            force_[k] = wR*force_[k] + (1 - wR)*Fu;
+            torque_[k] = wR*torque_[k];
+        }
+        Uprev_[k] = v;
+    }
+}
+
+
+// ************************************************************************* //

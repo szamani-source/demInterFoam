@@ -8,9 +8,23 @@
         U -= fvc::reconstruct(mesh.phi());
     }
 
-    zeroField Su;
     zeroField Sp;
-    advector.advect(Sp, Su);
+    if (coupling.unresolvedEnabled())
+    {
+        // Advective form with a non-solenoidal flux (fluid fraction
+        // alphac != 1): d(alpha)/dt + div(alpha phi) = alpha div(phi)
+        const volScalarField::Internal Su
+        (
+            "alphaSu",
+            alpha1()*fvc::div(phi)()
+        );
+        advector.advect(Sp, Su);
+    }
+    else
+    {
+        zeroField Su;
+        advector.advect(Sp, Su);
+    }
 
     if (mesh.moving())
     {

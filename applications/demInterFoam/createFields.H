@@ -157,3 +157,6 @@ Info<< "Interface advection: "
     << (useIsoAdvector ? "isoAdvector (geometric VoF)" : "MULES") << nl << endl;
 isoAdvection advector(alpha1, phi, U);
 coupling.setAdvectionFluxes(advector.alphaPhi(), phi);
+
+// Fluid-fraction face values (unresolved / point-particle coupling)
+surfaceScalarField alphacf("alphacf", fvc::interpolate(coupling.alphac()));

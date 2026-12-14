@@ -235,6 +235,46 @@ Foam::resolvedCoupling::resolvedCoupling
     owner_(mesh.nCells(), -1),
     cellRadius_(mesh.nCells(), Zero),
     cellBb_(mesh.nCells()),
+    unresolved_(dict_.getOrDefault<bool>("unresolved", false)),
+    dhUnresolved_(dict_.getOrDefault<scalar>("dhUnresolved", 1.0)),
+    dhResolved_(dict_.getOrDefault<scalar>("dhResolved", 5.0)),
+    kernelCells_(dict_.getOrDefault<scalar>("kernelCells", 3.0)),
+    alphacMin_(dict_.getOrDefault<scalar>("alphacMin", 0.3)),
+    wResolved_(),
+    hP_(),
+    alphac_
+    (
+        IOobject
+        (
+            "alphac",
+            mesh.time().timeName(),
+            mesh,
+            IOobject::NO_READ,
+            IOobject::AUTO_WRITE
+        ),
+        mesh,
+        dimensionedScalar(dimless, 1.0),
+        fvPatchFieldBase::zeroGradientType()
+    ),
+    kCells_(),
+    kWeights_(),
+    Kdrag_
+    (
+        IOobject("Kdrag", mesh.time().timeName(), mesh),
+        mesh,
+        dimensionedScalar(dimDensity/dimTime, Zero),
+        fvPatchFieldBase::zeroGradientType()
+    ),
+    Udrag_
+    (
+        IOobject("Udrag", mesh.time().timeName(), mesh),
+        mesh,
+        dimensionedVector(dimVelocity, Zero),
+        fvPatchFieldBase::zeroGradientType()
+    ),
+    Uprev_(),
+    beta_k_(),
+    UfP_(),
     haveMomInt0_(false)
 {
     const pointField& pts = mesh_.points();
@@ -364,6 +404,7 @@ void Foam::resolvedCoupling::moveParticles()
 void Foam::resolvedCoupling::updateSolidFraction()
 {
     gatherParticles();
+    computeRegimeWeights();
 
     const vectorField& C = mesh_.C();
     scalarField& lam = lambda_.primitiveFieldRef();
@@ -381,6 +422,14 @@ void Foam::resolvedCoupling::updateSolidFraction()
     {
         const particleInfo& pk = particles_[k];
         const scalar R = 0.5*pk.d;
+
+        // Point particles carry no immersed boundary; blended ones a scaled
+        // solid fraction
+        const scalar wR = (k < wResolved_.size()) ? wResolved_[k] : 1.0;
+        if (wR <= 0)
+        {
+            continue;
+        }
 
         forAll(C, celli)
         {
@@ -435,7 +484,7 @@ void Foam::resolvedCoupling::updateSolidFraction()
                 l = scalar(in)/scalar(n*n*n);
             }
 
-            lam[celli] = min(lam[celli] + l, scalar(1));
+            lam[celli] = min(lam[celli] + wR*l, scalar(1));
 
             const scalar surfDist = mag(dist - R);
             if (surfDist < bestDist[celli])
@@ -989,7 +1038,12 @@ void Foam::resolvedCoupling::correctVelocity
             new OFstream
             (
                 mesh_.time().globalPath()/"postProcessing"/"resolvedCoupling"
-               /"particles.dat"
+               /word
+                (
+                    mesh_.time().startTime().value() > 0
+                  ? "particles_" + Time::timeName(mesh_.time().startTime().value()) + ".dat"
+                  : "particles.dat"
+                )
             )
         );
         osPtr()
@@ -2211,7 +2265,12 @@ void Foam::resolvedCoupling::logEnergy(const volVectorField& U) const
                 new OFstream
                 (
                     mesh_.time().globalPath()/"postProcessing"
-                   /"resolvedCoupling"/"energy.dat"
+                   /"resolvedCoupling"/word
+                (
+                    mesh_.time().startTime().value() > 0
+                  ? "energy_" + Time::timeName(mesh_.time().startTime().value()) + ".dat"
+                  : "energy.dat"
+                )
                 )
             );
             osPtr() << "# t EK Esurf(sigma*A) Etot maxU maxUfluid VliqFluid" << nl;

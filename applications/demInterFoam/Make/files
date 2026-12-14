@@ -1,4 +1,5 @@
 resolvedCoupling/resolvedCoupling.C
+resolvedCoupling/unresolvedCoupling.C
 sphereContact/makeSphereContact.C
 demInterFoam.C
 

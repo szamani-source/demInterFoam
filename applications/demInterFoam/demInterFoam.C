@@ -122,6 +122,8 @@ int main(int argc, char *argv[])
         coupling.moveParticles();
         scalar tc1 = runTime.elapsedCpuTime();
         coupling.updateSolidFraction();
+        coupling.updateFluidFraction(U, mixture.mu()());
+        alphacf = fvc::interpolate(coupling.alphac());
         scalar tc2 = runTime.elapsedCpuTime();
         coupling.extrapolateAlpha(alpha1);
         scalar tc3 = runTime.elapsedCpuTime();
@@ -188,12 +190,24 @@ int main(int argc, char *argv[])
                 continue;
             }
 
-            #include "UEqn.H"
-
-            // --- Pressure corrector loop
-            while (pimple.correct())
+            if (coupling.unresolvedEnabled())
             {
-                #include "pEqn.H"
+                // Volume-averaged (model A) equations, MPPICInterFoam form
+                #include "UEqnUnresolved.H"
+                while (pimple.correct())
+                {
+                    #include "pEqnUnresolved.H"
+                }
+            }
+            else
+            {
+                #include "UEqn.H"
+
+                // --- Pressure corrector loop
+                while (pimple.correct())
+                {
+                    #include "pEqn.H"
+                }
             }
 
             if (pimple.turbCorr())
@@ -205,6 +219,7 @@ int main(int argc, char *argv[])
         // --- Rigid-body forcing, particle force/torque, projection
         scalar tc4 = runTime.elapsedCpuTime();
         coupling.correctVelocity(U, phi, p_rgh);
+        coupling.addUnresolvedForces(U, p);
         scalar tc5 = runTime.elapsedCpuTime();
         Info<< "CPU: DEM " << tc1-tc0 << " lambda " << tc2-tc1
             << " extrap " << tc3-tc2 << " fluid " << tc4-tc3

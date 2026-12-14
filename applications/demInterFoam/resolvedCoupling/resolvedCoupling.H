@@ -228,6 +228,60 @@ private:
     //- All particles (gathered on every processor)
     List<particleInfo> particles_;
 
+    // Unresolved (point-particle) coupling, see unresolvedCoupling.C
+
+        //- Enable the unresolved / blended regime
+        bool unresolved_;
+
+        //- Regime limits in d/h: resolved weight 0 below, 1 above
+        scalar dhUnresolved_;
+        scalar dhResolved_;
+
+        //- Kernel width in cells (w = max(kernelCells h, d))
+        scalar kernelCells_;
+
+        //- Lower bound of the fluid fraction
+        scalar alphacMin_;
+
+        //- Resolved weight per particle (0 = point particle, 1 = IB)
+        scalarList wResolved_;
+
+        //- Local cell size at each particle
+        scalarList hP_;
+
+        //- Fluid volume fraction (1 - unresolved particle volume fraction)
+        volScalarField alphac_;
+
+        //- Kernel cells and normalised weights per particle (this processor)
+        List<labelList> kCells_;
+        List<scalarField> kWeights_;
+
+        //- Implicit drag coefficient per volume and the kernel-averaged
+        //  particle velocity it drives the fluid towards
+        volScalarField Kdrag_;
+        volVectorField Udrag_;
+
+        //- Previous particle velocities (explicit added-mass term)
+        List<vector> Uprev_;
+
+        //- Drag coefficient (force/relative velocity) and kernel-averaged
+        //  fluid velocity per particle
+        scalarList beta_k_;
+        List<vector> UfP_;
+
+        //- Di Felice drag coefficient beta (kg/s)
+        scalar dragCoeff
+        (
+            const scalar d,
+            const scalar Ur,
+            const scalar rho,
+            const scalar mu,
+            const scalar eps
+        ) const;
+
+        //- Regime weights from d/h (called after gatherParticles)
+        void computeRegimeWeights();
+
     //- Stored hydrodynamic force / torque per particle (global list order)
     List<vector> force_;
     List<vector> torque_;
@@ -266,6 +320,40 @@ public:
 
         //- Recompute solid fraction from current particle positions
         void updateSolidFraction();
+
+        //- Regime weights and the fluid fraction from the unresolved
+        //  particles (Gaussian kernel, normalised to the particle volume)
+        void updateFluidFraction
+        (
+            const volVectorField& U,
+            const volScalarField& mu
+        );
+
+        //- Implicit drag source on the fluid (unresolved particles)
+        tmp<fvVectorMatrix> unresolvedDragSource(volVectorField& U) const;
+
+        //- Blend the unresolved particle forces (drag, pressure gradient,
+        //  added mass) into the stored hydrodynamic force
+        void addUnresolvedForces
+        (
+            const volVectorField& U,
+            const volScalarField& p
+        );
+
+        //- Unresolved coupling enabled
+        bool unresolvedEnabled() const
+        {
+            return unresolved_;
+        }
+
+        //- Fluid volume fraction
+        const volScalarField& alphac() const
+        {
+            return alphac_;
+        }
+
+        //- True if any particle is (partly) unresolved
+        bool unresolvedActive() const;
 
         //- Impose contact angle by extrapolating alpha into the particles
         void extrapolateAlpha(volScalarField& alpha1);
