@@ -269,6 +269,14 @@ private:
         //- Lower bound of the fluid fraction
         scalar alphacMin_;
 
+        //- Time scale of the fluid-fraction relaxation (0: off). Damps the
+        //  d(alphac)/dt noise of dense, jittering beds
+        scalar alphacTau_;
+
+        //- Patches where the fluid fraction is 1 (inlets/distributors), so
+        //  the inlet velocity is the superficial velocity
+        wordList clearPatches_;
+
         //- Resolved weight per particle (0 = point particle, 1 = IB)
         scalarList wResolved_;
 

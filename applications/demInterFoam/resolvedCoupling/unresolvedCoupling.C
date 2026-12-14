@@ -330,7 +330,24 @@ void Foam::resolvedCoupling::updateFluidFraction
     const scalar Vdep = gSum(eps*V);
 
     alphac_.primitiveFieldRef() = max(1 - eps, alphacMin_);
+    // Relaxation in time towards the deposited value
+    if (alphacTau_ > 0 && np == npPrev_)
+    {
+        const scalar f =
+            min(mesh_.time().deltaTValue()/alphacTau_, scalar(1));
+        const scalarField& aOld = alphac_.oldTime().primitiveField();
+        alphac_.primitiveFieldRef() =
+            aOld + f*(alphac_.primitiveField() - aOld);
+    }
     alphac_.correctBoundaryConditions();
+    for (const word& pn : clearPatches_)
+    {
+        const label patchi = mesh_.boundaryMesh().findPatchID(pn);
+        if (patchi >= 0)
+        {
+            alphac_.boundaryFieldRef()[patchi] == 1.0;
+        }
+    }
 
     // Particles injected (or removed) this step: their volume appears
     // instantly, which as d(alphac)/dt would push the displaced fluid out of

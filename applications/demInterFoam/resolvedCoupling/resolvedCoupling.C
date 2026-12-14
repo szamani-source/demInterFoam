@@ -262,6 +262,8 @@ Foam::resolvedCoupling::resolvedCoupling
     projectedFitPoints_(dict_.getOrDefault<bool>("projectedFitPoints", true)),
     kernelCells_(dict_.getOrDefault<scalar>("kernelCells", 3.0)),
     alphacMin_(dict_.getOrDefault<scalar>("alphacMin", 0.3)),
+    alphacTau_(dict_.getOrDefault<scalar>("alphacTimeScale", 0)),
+    clearPatches_(dict_.getOrDefault<wordList>("clearPatches", wordList())),
     wResolved_(),
     hP_(),
     npPrev_(0),
