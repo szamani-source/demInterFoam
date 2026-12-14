@@ -181,6 +181,9 @@ private:
     //- Capillary potential: curvature (sigma K) or variational (dA_h/dalpha)
     word muForm_;
 
+    //- Geometric face fraction from the PLIC plane moved by U dt/2
+    bool shiftFaceFraction_;
+
     //- Correct alpha in fluid interface cells so that the liquid volume
     //  outside the solid matches the reference (minus boundary outflow)
     void conserveLiquidVolume(volScalarField& alpha1);

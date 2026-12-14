@@ -153,6 +153,7 @@ Foam::resolvedCoupling::resolvedCoupling
     syncOldTime_(dict_.getOrDefault<bool>("syncOldTime", true)),
     stImplicit_(dict_.getOrDefault<scalar>("semiImplicitSurfaceTension", 0)),
     muForm_(dict_.getOrDefault<word>("muForm", "curvature")),
+    shiftFaceFraction_(dict_.getOrDefault<bool>("shiftFaceFraction", false)),
     faceFraction_(dict_.getOrDefault<word>("faceFraction", "geometric")),
     hybridU_(dict_.getOrDefault<scalar>("hybridVelocity", 1e-3)),
     particleCapForce_
@@ -1668,6 +1669,10 @@ Foam::resolvedCoupling::surfaceTensionForce
             const volVectorField& fn = surf.normal();
             const volVectorField& fc = surf.centre();
             cutFacePLIC cutFace(mesh_);
+            const vectorField* Uc =
+                mesh_.foundObject<volVectorField>("U")
+              ? &mesh_.lookupObject<volVectorField>("U").primitiveField()
+              : nullptr;
             const labelUList& own = mesh_.owner();
             const labelUList& nei = mesh_.neighbour();
             forAll(af, facei)
@@ -1678,7 +1683,15 @@ Foam::resolvedCoupling::surfaceTensionForce
                 {
                     if (isI[ci] && mag(fn[ci]) > VSMALL)
                     {
-                        cutFace.calcSubFace(facei, fn[ci]/mag(fn[ci]), fc[ci]);
+                        // Optional: plane at mid-step position (isoAdvector
+                        // integrates the face flux over the step while the
+                        // plane moves with the local velocity)
+                        point pc(fc[ci]);
+                        if (shiftFaceFraction_ && Uc)
+                        {
+                            pc += 0.5*mesh_.time().deltaTValue()*(*Uc)[ci];
+                        }
+                        cutFace.calcSubFace(facei, fn[ci]/mag(fn[ci]), pc);
                         s += mag(cutFace.subFaceArea())/magSf[facei];
                         ++n;
                     }
