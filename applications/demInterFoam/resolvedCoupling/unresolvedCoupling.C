@@ -16,6 +16,9 @@
 #include "fvcGrad.H"
 #include "fvmSup.H"
 #include "interpolationCellPoint.H"
+#include "reconstructionSchemes.H"
+#include "OFstream.H"
+#include "unitConversion.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -301,7 +304,16 @@ Foam::scalar Foam::resolvedCoupling::dragCoeff
     //   chi = 3.7 - 0.65 exp(-(1.5 - log10 Re)^2/2)
     // returns beta = F/Ur (kg/s)
     const scalar Re = max(eps*rho*Ur*d/max(mu, VSMALL), 1e-6);
-    const scalar Cd = sqr(0.63 + 4.8/Foam::sqrt(Re));
+    // Single-particle Cd: Dallavalle (Di Felice's original) or
+    // Clift & Gauvin (1970), which follows the standard drag curve up to
+    // Re ~ 2e5 (Dallavalle is ~30% high at Re ~ 2000)
+    scalar Cd = sqr(0.63 + 4.8/Foam::sqrt(Re));
+    if (dragCd_ == "CliftGauvin")
+    {
+        Cd =
+            24/Re*(1 + 0.15*Foam::pow(Re, 0.687))
+          + 0.42/(1 + 42500*Foam::pow(Re, -1.16));
+    }
     const scalar chi = 3.7 - 0.65*Foam::exp(-0.5*sqr(1.5 - Foam::log10(Re)));
     const scalar A = constant::mathematical::pi/4*d*d;
     // beta = 0.5 Cd rho A eps^(2-chi) |Ur|; as Ur -> 0 use the Stokes limit
@@ -323,6 +335,8 @@ Foam::tmp<Foam::fvVectorMatrix> Foam::resolvedCoupling::unresolvedDragSource
     // Force on the fluid  -K (U - Udrag), implicit in U
     tS.ref() += fvm::Sp(Kdrag_, U);
     tS.ref() -= Kdrag_*Udrag_;
+    // Reaction of the sub-cell capillary force (lagged one step)
+    tS.ref() += fCapF_;
     return tS;
 }
 
@@ -340,6 +354,124 @@ void Foam::resolvedCoupling::addUnresolvedForces
     const label np = particles_.size();
     const scalar dt = mesh_.time().deltaTValue();
     const volVectorField gradP(fvc::grad(p));
+    // Dynamic part of the pressure gradient, cell by cell: p_rgh jumps by
+    // (rho_l - rho_g) g.x across the interface, so its gradient cannot be
+    // used next to it; grad p - rho g is smooth in hydrostatics
+    const volVectorField gradPdyn("gradPdyn", gradP - rho_*g_);
+    const vector gv(g_.value());
+    const scalar pi = constant::mathematical::pi;
+
+    // Liquid and gas densities (bulk values of the mixture)
+    scalar rhoL = gMax(rho_.primitiveField());
+    scalar rhoG = gMin(rho_.primitiveField());
+
+    // Interface plane nearest each particle: signed distance s of the
+    // centre from the PLIC plane (positive towards the gas) and the gas
+    // normal. Searched over the particle's kernel cells, then the closest
+    // candidate over all processors is kept.
+    List<vector> nG(np, Zero);
+    scalarList sCut(np, GREAT);
+    scalarList dBest(np, GREAT);
+    if
+    (
+        unresolvedCapillary_ && alphaPtr_
+     && mesh_.foundObject<reconstructionSchemes>("reconstructionScheme")
+    )
+    {
+        reconstructionSchemes& surf =
+            const_cast<fvMesh&>(mesh_).lookupObjectRef<reconstructionSchemes>
+            (
+                "reconstructionScheme"
+            );
+        surf.reconstruct(false);
+        const volVectorField& fc = surf.centre();
+        const volVectorField& fn = surf.normal();
+        const volScalarField& alpha = *alphaPtr_;
+        const volVectorField gA(fvc::grad(alpha));
+        forAll(particles_, k)
+        {
+            if (wResolved_[k] >= 1) continue;
+            const point& x = particles_[k].x;
+            forAll(kCells_[k], i)
+            {
+                const label ci = kCells_[k][i];
+                // Interface lying on a face between a full and an empty
+                // cell: no PLIC facet, the face itself is the plane
+                if (alpha[ci] >= 0.5)
+                {
+                    for (const label fi : mesh_.cells()[ci])
+                    {
+                        if (!mesh_.isInternalFace(fi)) continue;
+                        const label nb =
+                            (mesh_.faceOwner()[fi] == ci)
+                          ? mesh_.faceNeighbour()[fi]
+                          : mesh_.faceOwner()[fi];
+                        if (alpha[ci] < 0.99 || alpha[nb] > 0.01) continue;
+                        const point& xf = mesh_.faceCentres()[fi];
+                        const scalar dd = magSqr(xf - x);
+                        if (dd < dBest[k])
+                        {
+                            vector n(mesh_.C()[nb] - mesh_.C()[ci]);
+                            n /= max(mag(n), VSMALL);
+                            dBest[k] = dd;
+                            nG[k] = n;
+                            sCut[k] = ((x - xf) & n);
+                        }
+                    }
+                }
+                if
+                (
+                    alpha[ci] < 0.01 || alpha[ci] > 0.99
+                 || mag(fn[ci]) < VSMALL
+                )
+                {
+                    continue;
+                }
+                const scalar dd = magSqr(fc[ci] - x);
+                if (dd < dBest[k])
+                {
+                    vector n(fn[ci]/mag(fn[ci]));
+                    if ((n & gA[ci]) > 0) n = -n;   // towards the gas
+                    dBest[k] = dd;
+                    nG[k] = n;
+                    sCut[k] = ((x - fc[ci]) & n);
+                }
+            }
+        }
+        // Keep the candidate of the processor with the closest facet
+        scalarList dMin(dBest);
+        Pstream::listReduce(dMin, minOp<scalar>());
+        forAll(particles_, k)
+        {
+            if (dBest[k] > dMin[k] || dMin[k] >= GREAT)
+            {
+                nG[k] = Zero;
+                sCut[k] = 0;
+            }
+        }
+        // Ties are vanishingly rare; average if they happen
+        labelList nOwn(np, 0);
+        forAll(particles_, k) if (mag(nG[k]) > 0) nOwn[k] = 1;
+        Pstream::listReduce(nOwn, sumOp<label>());
+        Pstream::listReduce(nG, sumOp<vector>());
+        Pstream::listReduce(sCut, sumOp<scalar>());
+        forAll(particles_, k)
+        {
+            if (nOwn[k] > 0)
+            {
+                nG[k] /= max(mag(nG[k]), VSMALL);
+                sCut[k] /= nOwn[k];
+            }
+            else
+            {
+                sCut[k] = GREAT;
+            }
+        }
+    }
+    Fcap_.setSize(np);
+    Fcap_ = Zero;
+    capPhi_.setSize(np);
+    capPhi_ = -1;
     const volVectorField dUdt(fvc::ddt(U) + (U & fvc::grad(U)));
 
     List<vector> Uf(np, Zero), gP(np, Zero), DUf(np, Zero);
@@ -358,6 +490,7 @@ void Foam::resolvedCoupling::addUnresolvedForces
     }
     Pstream::listReduce(Uf, sumOp<vector>());
     gP = pointValues(gradP, particles_, mesh_);
+    const List<vector> gPdyn(pointValues(gradPdyn, particles_, mesh_));
     Pstream::listReduce(DUf, sumOp<vector>());
     rhoF = pointValues(rho_, particles_, mesh_);
 
@@ -384,10 +517,43 @@ void Foam::resolvedCoupling::addUnresolvedForces
         const vector& v = particles_[k].U;
         const scalar bk = (k < beta_k_.size()) ? beta_k_[k] : 0;
         const vector Fd(bk*(Uf[k] - v));
-        const vector Fp(-Vp*gP[k]);
+        // Pressure force = dynamic part + sharp hydrostatic part: the
+        // smeared grad p near a 10-cell-wide interface would give buoyancy
+        // to a particle still in the gas
+        vector Fp(-Vp*gP[k]);
+        // Density seen by the added mass: the smeared point value, or the
+        // sharp value from the interface geometry when it is known
+        scalar rhoAM = rhoF[k];
+        if (unresolvedCapillary_ && sCut[k] < GREAT && mag(nG[k]) > 0)
+        {
+            const scalar rhoSide = (sCut[k] > 0) ? rhoG : rhoL;
+            Fp = -Vp*gPdyn[k] - Vp*rhoSide*gv;
+            rhoAM = rhoSide;
+        }
+
+        // Particle cut by the interface: geometric buoyancy of the
+        // submerged cap plus the sub-cell capillary force
+        const scalar R = 0.5*d;
+        if (unresolvedCapillary_ && mag(sCut[k]) < R && mag(nG[k]) > 0)
+        {
+            // phi: angle from the liquid-side pole to the contact line
+            const scalar phi = Foam::acos(min(max(sCut[k]/R, -1.0), 1.0));
+            // Submerged cap height and volume
+            const scalar hc = R*(1 - Foam::cos(phi));
+            const scalar Vsub = pi*sqr(hc)*(3*R - hc)/3;
+            const scalar rhoEff = (rhoL*Vsub + rhoG*(Vp - Vsub))/Vp;
+            Fp = -Vp*gPdyn[k] - Vp*rhoEff*gv;
+            rhoAM = rhoEff;
+            // Meniscus slope at the contact line from the contact angle
+            // (theta through the liquid); positive pushes towards the gas
+            const scalar Fn =
+                -2*pi*R*sigma_*Foam::sin(phi)*Foam::sin(phi + theta_);
+            Fcap_[k] = Fn*nG[k];
+            capPhi_[k] = phi;
+        }
         const vector Fam
         (
-            Cm*rhoF[k]*Vp*(DUf[k] - (v - Uprev_[k])/max(dt, VSMALL))
+            Cm*rhoAM*Vp*(DUf[k] - (v - Uprev_[k])/max(dt, VSMALL))
         );
         // Entry impulse: the added mass grows as the particle crosses the
         // free surface, d(m_a)/dt = Cm Vp d(rho)/dt along the path, and
@@ -397,10 +563,10 @@ void Foam::resolvedCoupling::addUnresolvedForces
         if (entryImpulse_ && k < rhoPrev_.size() && rhoPrev_[k] > 0)
         {
             const scalar dma =
-                Cm*Vp*max(rhoF[k] - rhoPrev_[k], 0.0)/max(dt, VSMALL);
+                Cm*Vp*max(rhoAM - rhoPrev_[k], 0.0)/max(dt, VSMALL);
             Fent = -dma*(v - Uf[k]);
         }
-        const vector Fu(Fd + Fp + Fam + Fent);
+        const vector Fu(Fd + Fp + Fam + Fent + Fcap_[k]);
         const scalar wR = wResolved_[k];
         if (k < force_.size())
         {
@@ -408,8 +574,51 @@ void Foam::resolvedCoupling::addUnresolvedForces
             torque_[k] = wR*torque_[k];
         }
         Uprev_[k] = v;
-        rhoPrev_[k] = rhoF[k];
+        rhoPrev_[k] = rhoAM;
     }
+
+    // Log of the sub-cell capillary state
+    if (unresolvedCapillary_ && Pstream::master())
+    {
+        static autoPtr<OFstream> capOs;
+        if (!capOs)
+        {
+            mkDir(mesh_.time().globalPath()/"postProcessing"/"resolvedCoupling");
+            capOs.reset
+            (
+                new OFstream
+                (
+                    mesh_.time().globalPath()/"postProcessing"/"resolvedCoupling"
+                   /word("capillary_" + mesh_.time().timeName() + ".dat")
+                )
+            );
+            capOs() << "# t id z sCut phiDeg Fcapx Fcapy Fcapz Fpz" << nl;
+        }
+        forAll(particles_, k)
+        {
+            if (capPhi_[k] < 0) continue;
+            capOs() << mesh_.time().value() << ' ' << particles_[k].id << ' '
+                << particles_[k].x.z() << ' ' << sCut[k] << ' '
+                << radToDeg(capPhi_[k]) << ' ' << Fcap_[k].x() << ' '
+                << Fcap_[k].y() << ' ' << Fcap_[k].z() << nl;
+        }
+    }
+
+    // Reaction on the fluid: -Fcap spread with the kernel weights
+    vectorField& fc = fCapF_.primitiveFieldRef();
+    fc = Zero;
+    const scalarField& V = mesh_.V();
+    forAll(particles_, k)
+    {
+        if (magSqr(Fcap_[k]) <= 0) continue;
+        const scalar wU = 1 - wResolved_[k];
+        forAll(kCells_[k], i)
+        {
+            const label ci = kCells_[k][i];
+            fc[ci] += wU*Fcap_[k]*kWeights_[k][i]/V[ci];
+        }
+    }
+    fCapF_.correctBoundaryConditions();
 }
 
 

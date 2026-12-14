@@ -295,6 +295,17 @@ private:
         scalarList rhoPrev_;
         List<vector> UfP_;
 
+        //- Sub-cell capillary model for unresolved particles cut by the
+        //  interface (flat-interface contact-angle force, Washino et al.
+        //  2021 type) and geometric buoyancy of the submerged cap
+        bool unresolvedCapillary_;
+
+        //- Single-particle drag curve in the Di Felice model
+        word dragCd_;
+        volVectorField fCapF_;
+        List<vector> Fcap_;
+        scalarList capPhi_;
+
         //- Di Felice drag coefficient beta (kg/s)
         scalar dragCoeff
         (

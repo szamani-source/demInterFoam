@@ -285,6 +285,17 @@ Foam::resolvedCoupling::resolvedCoupling
     entryImpulse_(dict_.getOrDefault<bool>("entryImpulse", true)),
     rhoPrev_(),
     UfP_(),
+    unresolvedCapillary_(dict_.getOrDefault<bool>("unresolvedCapillary", true)),
+    dragCd_(dict_.getOrDefault<word>("dragCd", "CliftGauvin")),
+    fCapF_
+    (
+        IOobject("fCapUnresolved", mesh.time().timeName(), mesh),
+        mesh,
+        dimensionedVector(dimForce/dimVolume, Zero),
+        fvPatchFieldBase::zeroGradientType()
+    ),
+    Fcap_(),
+    capPhi_(),
     haveMomInt0_(false)
 {
     const pointField& pts = mesh_.points();
