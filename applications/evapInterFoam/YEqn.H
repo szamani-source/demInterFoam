@@ -25,7 +25,7 @@ if (evapActive)
     );
     forAll(rhoD, celli)
     {
-        rhoD[celli] = rho2[celli]*evap.D(T[celli], p[celli]);
+        rhoD[celli] = rho2[celli]*evap.D(T[celli], pAmbient);
     }
     rhoD.correctBoundaryConditions();
 

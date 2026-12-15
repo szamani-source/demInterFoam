@@ -30,7 +30,16 @@ const scalar thetaMin = evapProperties.getOrDefault<scalar>("thetaMin", 0.05);
 // Hardt-Wondra smearing of the volumetric source
 const scalar smearWidth = evapProperties.getOrDefault<scalar>("smearWidth", 1.0);
 const scalar smearCutoff = evapProperties.getOrDefault<scalar>("smearCutoff", 1e-3);
+// liquidSink: HardtWondra (smeared liquid sink in the continuity equation,
+// interface recedes by advection; default) | sharp (sink in the volume-
+// fraction equation, liquid at rest)
+const word liquidSink = evapProperties.getOrDefault<word>("liquidSink", "HardtWondra");
 const bool smearSource = evapProperties.getOrDefault<bool>("smearSource", true);
+
+// Thermodynamic (ambient) pressure for the saturation mole fraction and the
+// diffusivity; the local p carries acoustic/impulsive transients that must
+// not enter the equilibrium condition (low-Mach assumption)
+const scalar pAmbient = evapProperties.getOrDefault<scalar>("pAmbient", 1.01325e5);
 
 evapCoeffs evap;
 evap.pSatModel = evapProperties.getOrDefault<word>("pSatModel", "IAPWS");

@@ -67,3 +67,53 @@ def solve(P, geom, Rl, Lg, t_out, nl=400, ng=2000, dt=1e-5, ideal=True, stretch=
                 tnext = next(it)
             except StopIteration:
                 return res
+
+
+def evap_sphere(R0, Rinf, rhoG, D, rhoL, Ys, Yinf, t_out, n=400, stretch=200.0, dt=2e-7):
+    """Isothermal diffusion-limited evaporation of a sphere into a stagnant,
+    constant-density gas with Stefan flow, including the initial diffusion
+    transient and interface recession. Finite-volume on a grid attached to
+    the moving interface (ALE). Returns list of (t, R, mdot)."""
+    q = stretch**(1.0/(n - 1)); wgt = q**np.arange(n); wgt /= wgt.sum()
+    xi = np.concatenate([[0], np.cumsum(wgt)])      # face coordinates 0..1
+    Y = np.full(n, Yinf)
+    R = R0; t = 0.0; res = []; outs = sorted(t_out); k = 0
+    while k < len(outs):
+        r = R + xi*(Rinf - R); rc = 0.5*(r[1:] + r[:-1])
+        A = 4*np.pi*r**2; V = 4/3*np.pi*(r[1:]**3 - r[:-1]**3)
+        # interface flux from current Y (one-sided, second order)
+        d1 = rc[0] - R; d2 = rc[1] - R
+        G0 = A[0]*rhoG*D/d1/(1 - Ys)
+        if t == 0.0:
+            mdot = 0.0
+        dRdt = -mdot/(A[0]*rhoL)
+        wf = dRdt*(1 - xi)                     # face (grid) velocity
+        uf = mdot/(rhoG*A)                     # gas velocity at faces
+        F = rhoG*(uf - wf)*A                   # mass flux relative to grid
+        # implicit assembly: d(rho V Y)/dt + conv - diff = 0
+        Vn = 4/3*np.pi*((r[1:] + wf[1:]*dt)**3 - (r[:-1] + wf[:-1]*dt)**3)
+        Gd = rhoG*D*A[1:-1]/(rc[1:] - rc[:-1])
+        main = rhoG*Vn/dt*np.ones(n); lo = np.zeros(n); up = np.zeros(n)
+        rhs = rhoG*V/dt*Y
+        # internal faces (upwind)
+        for j in range(1, n):
+            Fj = F[j]; G = Gd[j - 1]
+            # flux leaving cell j-1 into j
+            if Fj >= 0:
+                main[j - 1] += Fj; lo[j] -= Fj
+            else:
+                up[j - 1] += Fj; main[j] -= Fj
+            main[j - 1] += G; up[j - 1] -= G
+            main[j] += G; lo[j] -= G
+        # interface face: incoming vapour = mdot = G0 (Ys - Y0), implicit
+        main[0] += G0; rhs[0] += G0*Ys
+        # outer face: Dirichlet Yinf, outflow upwind
+        Gb = rhoG*D*A[-1]/(r[-1] - rc[-1])
+        main[-1] += Gb + max(F[-1], 0); rhs[-1] += Gb*Yinf - min(F[-1], 0)*Yinf
+        ab = np.zeros((3, n)); ab[1] = main; ab[0, 1:] = up[:-1]; ab[2, :-1] = lo[1:]
+        Y = solve_banded((1, 1), ab, rhs)
+        mdot = G0*(Ys - Y[0])
+        R += dRdt*dt; t += dt
+        if t >= outs[k] - 1e-15:
+            res.append((t, R, mdot)); k += 1
+    return res

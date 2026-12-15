@@ -55,7 +55,7 @@ def main():
         R=25e-6, L=2.5e-3, cpr=10, nGrade=25,
         # control
         endTime=0.1, dt=1e-4, writeInterval=0.01, maxCo=0.2, adjust=False,
-        g=0.0, evap={}, nCorr=2, nOuter=1,
+        g=0.0, evap={}, nCorr=2, nOuter=1, YoutletFixed=False, ToutletFixed=False,
     )
     P.update(json.loads(args.json))
     d = args.dir
@@ -129,8 +129,10 @@ def main():
     bc('p', '[1 -1 -2 0 0]', P['p'], 'type calculated; value uniform %g;' % P['p'],
        'type calculated; value uniform %g;' % P['p'])
     bc('T', '[0 0 0 1 0]', P['TG'], 'type zeroGradient;',
+       ('type fixedValue; value uniform %g;' % P['TG']) if P['ToutletFixed'] else
        'type inletOutlet; inletValue uniform %g; value uniform %g;' % (P['TG'], P['TG']))
     bc('Yv', '[0 0 0 0 0]', P['Yinf'], 'type zeroGradient;',
+       ('type fixedValue; value uniform %g;' % P['Yinf']) if P['YoutletFixed'] else
        'type inletOutlet; inletValue uniform %g; value uniform %g;' % (P['Yinf'], P['Yinf']))
 
     # ---------------- constant/
@@ -191,6 +193,8 @@ def main():
     interpolationSchemes { default linear; }
     snGradSchemes { default corrected; }
     """)
+    psolver = 'solver PCG; preconditioner DIC;' if args.geom == 'slab1D' else 'solver GAMG; smoother DICGaussSeidel;'
+    ptol = "1e-10" if args.geom == "slab1D" else "1e-7; maxIter 20"
     w(f'{d}/system/fvSolution', 'dictionary', 'fvSolution', f"""
     solvers
     {{
@@ -201,7 +205,7 @@ def main():
             nAlphaBounds 3; snapTol 1e-12; clip true;
         }}
         "pcorr.*" {{ solver PCG; preconditioner DIC; tolerance 1e-8; relTol 0; }}
-        p_rgh {{ solver PCG; preconditioner DIC; tolerance 1e-10; relTol 0.01; }}
+        p_rgh {{ {psolver} tolerance {ptol}; relTol 0.01; }}
         p_rghFinal {{ $p_rgh; relTol 0; }}
         "U.*" {{ solver PBiCGStab; preconditioner DILU; tolerance 1e-9; relTol 0; }}
         "(T|Yv).*" {{ solver PBiCGStab; preconditioner DILU; tolerance 1e-12; relTol 0; }}

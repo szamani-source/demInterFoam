@@ -101,7 +101,7 @@
         (
             L, G, magSf[facei], dC[facei],
             alpha1[L], alpha1[G], T[L], T[G], Yv[G],
-            rho2[G], kappa1[L], kappa2[G], p[G], Ys
+            rho2[G], kappa1[L], kappa2[G], pAmbient, Ys
         );
         interfaceFace[facei] = 1;
         YsCell[L] = (YsCell[L] < 0) ? Ys : max(YsCell[L], Ys);
@@ -118,7 +118,6 @@
         const scalarField TN(T.boundaryField()[patchi].patchNeighbourField());
         const scalarField YN(Yv.boundaryField()[patchi].patchNeighbourField());
         const scalarField rN(rho2.boundaryField()[patchi].patchNeighbourField());
-        const scalarField pN(p.boundaryField()[patchi].patchNeighbourField());
         const scalarField k1N(kappa1.boundaryField()[patchi].patchNeighbourField());
         const scalarField k2N(kappa2.boundaryField()[patchi].patchNeighbourField());
         const scalarField& dCp = pp.deltaCoeffs();
@@ -135,7 +134,7 @@
                 faceTransfer
                 (
                     c, -1, mSf[i], dCp[i], alpha1[c], aN[i], T[c], TN[i],
-                    YN[i], rN[i], kappa1[c], k2N[i], pN[i], Ys
+                    YN[i], rN[i], kappa1[c], k2N[i], pAmbient, Ys
                 );
                 YsCell[c] = (YsCell[c] < 0) ? Ys : max(YsCell[c], Ys);
             }
@@ -144,7 +143,7 @@
                 faceTransfer
                 (
                     -1, c, mSf[i], dCp[i], aN[i], alpha1[c], TN[i], T[c],
-                    Yv[c], rho2[c], k1N[i], kappa2[c], p[c], Ys
+                    Yv[c], rho2[c], k1N[i], kappa2[c], pAmbient, Ys
                 );
             }
             interfaceFace.boundaryFieldRef()[patchi][i] = 1;
@@ -162,12 +161,17 @@
             (
                 YsCell[celli] >= 0
               ? YsCell[celli]
-              : evap.Ysat(T[celli], p[celli])
+              : evap.Ysat(T[celli], pAmbient)
             );
         }
     }
     liquidCells.transfer(Lcells);
     liquidYs.transfer(LYs);
+
+    if (liquidSink == "HardtWondra")
+    {
+        alphaSink = dimensionedScalar(alphaSink.dimensions(), Zero);
+    }
 
     if (!evapActive)
     {
@@ -236,8 +240,15 @@
         YsPsiG.field() = Ysm*psiG.primitiveField();
         TsPsiG.field() = Tsm*psiG.primitiveField();
 
-        psiL.primitiveFieldRef() =
-            smearShift(mDot.primitiveField(), maskL, mTot);
+        if (liquidSink == "HardtWondra")
+        {
+            psiL.primitiveFieldRef() =
+                smearShift(mDot.primitiveField(), maskL, mTot);
+        }
+        else
+        {
+            psiL.primitiveFieldRef() = 0;
+        }
     }
     else
     {
