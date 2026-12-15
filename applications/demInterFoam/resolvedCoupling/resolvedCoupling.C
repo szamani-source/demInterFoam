@@ -178,7 +178,10 @@ Foam::resolvedCoupling::resolvedCoupling
             IOobject::AUTO_WRITE
         ),
         mesh,
-        dimensionedScalar(dimPressure, Zero)
+        dimensionedScalar(dimPressure, Zero),
+        // zero gradient: a calculated patch kept mu = 0 on the walls, so
+        // -alpha_f snGrad(mu) put a spurious force on every wall face
+        fvPatchFieldBase::zeroGradientType()
     ),
     nMuLayers_(dict_.getOrDefault<label>("nMuLayers", 3)),
     conserveVolume_(dict_.getOrDefault<bool>("conserveLiquidVolume", true)),
@@ -381,6 +384,8 @@ Foam::resolvedCoupling::resolvedCoupling
         dict_.getOrDefault<bool>("capillaryReactionMassWeighted", false);
     pGradSample_ =
         dict_.getOrDefault<word>("particlePressureGradient", "point");
+    physicalGradP_ =
+        dict_.getOrDefault<bool>("physicalPressureGradient", true);
 
     if (dict_.readIfPresent("particleDensities", particleRho_))
     {
@@ -2764,6 +2769,9 @@ Foam::resolvedCoupling::surfaceTensionForce
             tF.ref() *= pos(0.5 - lamf);
         }
     }
+
+    // Kept for the unresolved particles' physical pressure gradient
+    lastSTF_.reset(new surfaceScalarField("lastSTF", tF()));
 
     return tF;
 }

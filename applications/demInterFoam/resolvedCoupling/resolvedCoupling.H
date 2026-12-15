@@ -303,6 +303,16 @@ private:
         //- Pressure gradient seen by unresolved particles: point | kernel
         word pGradSample_;
 
+        //- Unresolved particles see the physical pressure gradient
+        //  grad(p) - f_st: with the potential surface force p is the
+        //  physical pressure minus alpha*mu, and with CSF grad(p) carries
+        //  the smeared Laplace jump; neither acts on a particle in bulk
+        //  liquid (the sub-cell capillary model handles cut particles)
+        bool physicalGradP_;
+
+        //- Last surface-tension face force (per unit area)
+        mutable autoPtr<surfaceScalarField> lastSTF_;
+
         //- Regime limits in d/h: resolved weight 0 below, 1 above
         scalar dhUnresolved_;
         scalar dhResolved_;

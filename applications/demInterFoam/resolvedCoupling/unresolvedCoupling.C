@@ -520,7 +520,11 @@ void Foam::resolvedCoupling::addUnresolvedForces
     }
     const label np = particles_.size();
     const scalar dt = mesh_.time().deltaTValue();
-    const volVectorField gradP(fvc::grad(p));
+    volVectorField gradP(fvc::grad(p));
+    if (physicalGradP_ && lastSTF_)
+    {
+        gradP -= fvc::reconstruct(lastSTF_()*mesh_.magSf());
+    }
     // Dynamic part of the pressure gradient, cell by cell: p_rgh jumps by
     // (rho_l - rho_g) g.x across the interface, so its gradient cannot be
     // used next to it; grad p - rho g is smooth in hydrostatics
@@ -801,9 +805,15 @@ void Foam::resolvedCoupling::addUnresolvedForces
             Fent = -dma*(v - Uf[k]);
         }
         const vector Fu(Fd + Fp + Fam + Fent + Fcap_[k]);
-        if (debugIB_ && mag(Fu) > 10*particles_[k].mass*mag(gv))
+        if (debugIB_)
         {
+            const vector gPc
+            (
+                pCell_[k] >= 0 && pCell_[k] < mesh_.nCells()
+              ? gradP[pCell_[k]] : vector::zero
+            );
             Pout<< "unresolvedForce " << particles_[k].id << " x " << particles_[k].x
+                << " gPcell " << gPc << " Fu " << Fu
                 << " Fd " << Fd << " Fp " << Fp << " Fam " << Fam
                 << " Fent " << Fent << " Fcap " << Fcap_[k]
                 << " Uf " << Uf[k] << " DUf " << DUf[k] << " gP " << gP[k]
