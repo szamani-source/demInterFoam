@@ -15,11 +15,19 @@ Water column bubbled from the bottom; 20 light spheres start at the bottom, 20 d
 Run: `NPROC=4 ./Allrun` (injects in serial for 1 ms, then 4 horizontal slabs). ~45 min to 2 s on 4 cores.
 Visualisation: `visualisation/export.py` (water surface + particle tracks), `plot_heights.py`, `render_column.py` (Cycles).
 
-## Result (2 s)
-- Steel reaches the bottom by 0.30-0.35 s (bounces ~10 mm with e = 0.9) and stays there.
-- The mean heights cross at t = 0.20 s. EPS beads rise at ~0.2 m/s at first, then many are slowed by the downflow
-  along the walls that the central bubble plume drives; all 20 are above 140 mm by 1.84 s and float at the free surface (z 148-162 mm, the level rises with gas holdup).
-- Open question: beads touching a wall stall for 0.3-0.5 s at z ~ 45-55 mm. The force breakdown (`debugIB true`)
-  shows a wall-ward pressure-gradient force of 1e-4 to 2e-4 N (25-50x the bead's net buoyancy), which presses them onto
-  the wall where friction holds them. The near-wall grad p is ~1e4 Pa/m, larger than any physical lateral gradient in
-  this flow. `particlePressureGradient kernel` reduces it only partly. Not yet resolved.
+## Result (2 s, with the wall pressure-gradient fix, commit 6a4641b)
+- Mean heights cross at t = 0.20 s. Steel is on the bottom by ~0.35 s (bounces ~10 mm with e = 0.9; all below
+  3 mm by 0.56 s) and stays there.
+- EPS beads rise at ~0.2 m/s; the steel falling through them at ~0.2 s and the wall downflow driven by the central
+  bubble plume slow some of them. All 20 are above 140 mm by 1.67 s and float at the free surface (z 145-160 mm,
+  the level rises with gas holdup).
+
+## Fixed: beads sticking to the walls
+The first run (before commit 6a4641b) had EPS beads that touched a wall stall for 0.3-0.5 s at z ~ 45-55 mm; all were
+above 140 mm only at 1.84 s. Cause: with `surfaceForce potential`, p_rgh is the physical pressure minus alpha*mu, and
+muCap had calculated (= 0) patches while mu ~ -117 Pa in the liquid. Wall-adjacent cells therefore carried a
+wall-normal grad p of 5e4-8e4 Pa/m; the fluid does not feel it (the surface force cancels it) but the point
+particles' pressure force -Vp grad p did: 25-50x a bead's net buoyancy, into the wall, where friction held it.
+Fix: particles use grad p - f_st (`physicalPressureGradient`, default true) and muCap is zero-gradient on patches.
+Remaining wall effect: small air films on the walls (90 deg wall contact angle) can still capture beads by the
+capillary force; a hydrophilic wall angle would be more realistic for glass.
