@@ -1,0 +1,24 @@
+FoamFile { version 2.0; format ascii; class dictionary; object dynamicMeshDict; }
+
+dynamicFvMesh dynamicMotionSolverFvMesh;
+motionSolverLibs (sixDoFRigidBodyMotion);
+motionSolver sixDoFRigidBodyMotion;
+sixDoFRigidBodyMotionCoeffs
+{
+    patches (sphere);
+    innerDistance 0.004;
+    outerDistance 0.04;
+    centreOfMass (0 0 0.0035);
+    mass 2.27256413e-06;   // 5-degree wedge share of the 5 mm glass sphere
+    momentOfInertia (5.68141e-12 5.68141e-12 5.68141e-12);
+    velocity (0 0 -0.3);
+    rho rho;
+    report on;
+    accelerationRelaxation 0.7;
+    solver { type Newmark; }
+    constraints
+    {
+        zLine { sixDoFRigidBodyMotionConstraint line; centreOfRotation (0 0 0.0035); direction (0 0 1); }
+        fixedOrientation { sixDoFRigidBodyMotionConstraint orientation; centreOfRotation (0 0 0.0035); }
+    }
+}
