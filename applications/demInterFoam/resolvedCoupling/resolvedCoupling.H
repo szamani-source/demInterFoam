@@ -95,6 +95,21 @@ private:
     //- Stored IB force density from the last directForcing call
     volVectorField fIB_;
 
+    //- Direct forcing from the forcing-free predictor (Uhlmann 2005):
+    //  the previous force is removed from the current velocity before the
+    //  new force is computed, f = lambda (f_old + rho (Ut - U)/dt), so the
+    //  rigid velocity is reached where lambda = 1 and partial cells blend
+    bool forcingMemory_;
+
+    //- Solid-fraction method: "sampling" (n^3 points per cell) or
+    //  "cutCell" (signed distance at the cell points, cell clipped along
+    //  its iso-surface, Roenby et al. 2016; exact for planes, second order
+    //  for the sphere, any polyhedral cell)
+    word solidFractionMethod_;
+
+    //- Weight of fvc::ddtCorr in phiHbyA (1: standard)
+    scalar ddtCorrCoeff_;
+
     //- Penalty factor beta: source = beta*lambda*rho/dt*(Ut - U)
     scalar beta_;
 
@@ -137,6 +152,19 @@ private:
 
     //- Hold the particles in place (forces still computed)
     bool fixedParticles_;
+    //- Velocity of fixed particles (prescribed motion test)
+    vector prescribedU_;
+
+    //- Do not integrate particle rotation (test option)
+    bool lockRotation_;
+    bool debugIB_;
+
+    //- Sharp forcing: cells with lambda >= this are forced fully (0: off)
+    scalar forcingThreshold_;
+
+    //- Linear velocity reconstruction in the first fluid layer
+    bool forcingReconstruct_;
+    scalar reconstructBand_;
 
     //- Contact-line sampling radius R + offset*h
     scalar clSampleOffset_;
@@ -484,6 +512,9 @@ public:
         //- Direct forcing: compute (and store) f = lambda rho (Ut - U)/dt
         //  from the predicted velocity U
         tmp<volVectorField> directForcing(const volVectorField& U);
+
+        //- Weight of the ddtCorr (Rhie-Chow time) term in the flux
+        scalar ddtCorrCoeff() const { return ddtCorrCoeff_; }
 
         bool useDirectForcing() const
         {

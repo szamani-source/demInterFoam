@@ -18,6 +18,7 @@
 #include "interpolationCellPoint.H"
 #include "reconstructionSchemes.H"
 #include "cutFacePLIC.H"
+#include "cutCellIso.H"
 #include "SquareMatrix.H"
 #include "zoneDistribute.H"
 #include "wallPolyPatch.H"
@@ -79,6 +80,9 @@ Foam::resolvedCoupling::resolvedCoupling
         dimensionedVector(dimForce/dimVolume, Zero),
         fvPatchFieldBase::zeroGradientType()
     ),
+    forcingMemory_(dict_.getOrDefault<bool>("forcingMemory", false)),
+    solidFractionMethod_(dict_.getOrDefault<word>("solidFraction", "sampling")),
+    ddtCorrCoeff_(dict_.getOrDefault<scalar>("ddtCorrCoeff", 1)),
     beta_(dict_.getOrDefault<scalar>("beta", 1000)),
     Ut_
     (
@@ -120,6 +124,12 @@ Foam::resolvedCoupling::resolvedCoupling
     curvatureModel_(dict_.getOrDefault<word>("curvature", "csf")),
     contactGhost_(dict_.getOrDefault<bool>("contactGhost", true)),
     fixedParticles_(dict_.getOrDefault<bool>("fixedParticles", false)),
+    prescribedU_(dict_.getOrDefault<vector>("prescribedVelocity", Zero)),
+    lockRotation_(dict_.getOrDefault<bool>("lockRotation", false)),
+    debugIB_(dict_.getOrDefault<bool>("debugIB", false)),
+    forcingThreshold_(dict_.getOrDefault<scalar>("forcingThreshold", 0)),
+    forcingReconstruct_(dict_.getOrDefault<bool>("forcingReconstruct", false)),
+    reconstructBand_(dict_.getOrDefault<scalar>("reconstructBand", 1.0)),
     clSampleOffset_(dict_.getOrDefault<scalar>("contactLineSampleOffset", 1.0)),
     KfPtr_(nullptr),
     KfTimeIndex_(-1),
@@ -416,7 +426,10 @@ void Foam::resolvedCoupling::moveParticles()
             }
 
             p.U() += frac*dt*F/m;
-            p.angularMomentum() += frac*dt*T/p.nParticle();
+            if (!lockRotation_)
+            {
+                p.angularMomentum() += frac*dt*T/p.nParticle();
+            }
         }
     };
 
@@ -430,7 +443,7 @@ void Foam::resolvedCoupling::moveParticles()
         {
             for (auto& p : cloud_)
             {
-                p.U() = Zero;
+                p.U() = prescribedU_;
                 p.angularMomentum() = Zero;
             }
         };
@@ -461,6 +474,15 @@ void Foam::resolvedCoupling::updateSolidFraction()
     scalarField bestDist(mesh_.nCells(), GREAT);
 
     const label n = nSample_;
+    const bool useCut = (solidFractionMethod_ == "cutCell");
+    scalarField fPts(useCut ? mesh_.nPoints() : 0, -GREAT);
+    autoPtr<cutCellIso> cutPtr;
+    if (useCut)
+    {
+        cutPtr.reset(new cutCellIso(mesh_, fPts));
+    }
+    const labelListList& cellPts = mesh_.cellPoints();
+    const pointField& pts = mesh_.points();
 
     forAll(particles_, k)
     {
@@ -485,6 +507,9 @@ void Foam::resolvedCoupling::updateSolidFraction()
             continue;
         }
 
+        DynamicList<label> partCells;
+        DynamicList<scalar> partL;
+        scalar Vfull = 0;
         forAll(C, celli)
         {
             const vector dr(C[celli] - pk.x);
@@ -502,6 +527,17 @@ void Foam::resolvedCoupling::updateSolidFraction()
             if (dist + rc <= R)
             {
                 l = 1;
+            }
+            else if (dist - rc < R && useCut)
+            {
+                // Signed distance to the sphere surface (positive inside)
+                for (const label pi : cellPts[celli])
+                {
+                    fPts[pi] = R - mag(pts[pi] - pk.x);
+                }
+                const label st = cutPtr->calcSubCell(celli, 0.0);
+                l = (st == 0) ? cutPtr->VolumeOfFluid()
+                  : (fPts[cellPts[celli][0]] > 0 ? 1.0 : 0.0);
             }
             else if (dist - rc < R)
             {
@@ -538,7 +574,16 @@ void Foam::resolvedCoupling::updateSolidFraction()
                 l = scalar(in)/scalar(n*n*n);
             }
 
-            lam[celli] = min(lam[celli] + wR*l, scalar(1));
+            if (useCut && l > 0 && l < 1)
+            {
+                partCells.append(celli);
+                partL.append(l);
+            }
+            else
+            {
+                lam[celli] = min(lam[celli] + wR*l, scalar(1));
+                if (l >= 1) Vfull += mesh_.V()[celli];
+            }
 
             const scalar surfDist = mag(dist - R);
             if (surfDist < bestDist[celli])
@@ -547,6 +592,46 @@ void Foam::resolvedCoupling::updateSolidFraction()
                 owner_[celli] = k;
                 ns[celli] = (dist > SMALL ? dr/dist : vector(0, 0, 1));
             }
+        }
+
+        // Cut cells: the linear iso-surface cuts the chord of the sphere,
+        // which underestimates the volume by O(h^2/R) per unit area; scale
+        // the partial fractions so the particle holds its exact volume
+        if (useCut)
+        {
+            scalar Vpart = 0;
+            forAll(partCells, i)
+            {
+                Vpart += partL[i]*mesh_.V()[partCells[i]];
+            }
+            reduce(Vpart, sumOp<scalar>());
+            reduce(Vfull, sumOp<scalar>());
+            const scalar Vt = 4.0/3.0*constant::mathematical::pi*pow3(R);
+            const scalar sc =
+                (Vpart > VSMALL) ? max((Vt - Vfull)/Vpart, 0.0) : 1.0;
+            forAll(partCells, i)
+            {
+                const label ci = partCells[i];
+                lam[ci] = min(lam[ci] + wR*min(sc*partL[i], 1.0), scalar(1));
+            }
+        }
+    }
+
+    {
+        static label nReport = 0;
+        if (nReport < 3 && particles_.size())
+        {
+            ++nReport;
+            const scalar Vs = gSum(lam*mesh_.V());
+            scalar Vp = 0;
+            forAll(particles_, k)
+            {
+                if (k < wResolved_.size() && wResolved_[k] <= 0) continue;
+                Vp += constant::mathematical::pi/6*pow3(particles_[k].d);
+            }
+            Info<< "resolvedCoupling: solid fraction (" << solidFractionMethod_
+                << "): sum(lambda V) = " << Vs << ", sphere volume = " << Vp
+                << " (ratio " << Vs/max(Vp, VSMALL) << ")" << endl;
         }
     }
 
@@ -576,7 +661,73 @@ Foam::resolvedCoupling::directForcing(const volVectorField& U)
     (
         "rDt", dimless/dimTime, 1.0/mesh_.time().deltaTValue()
     );
-    fIB_ = lambda_*rho_*rDt*(Ut_ - U);
+    // Forcing weight: the solid fraction, or a sharp (staircase) body when
+    // forcingThreshold > 0 (cells with lambda >= threshold fully forced,
+    // the rest left free)
+    if (forcingReconstruct_)
+    {
+        // Linear reconstruction (Fadlun et al. 2000): cells whose centre is
+        // inside the sphere take the rigid velocity; the first layer of
+        // fluid cells outside takes the velocity interpolated between the
+        // surface (rigid) and a probe one cell further out along the
+        // normal, so the no-slip point sits on the true surface
+        const scalar rdt = 1.0/mesh_.time().deltaTValue();
+        const vectorField& C = mesh_.C();
+        const scalarField& V = mesh_.V();
+        interpolationCellPoint<vector> UI(U);
+        vectorField& f = fIB_.primitiveFieldRef();
+        f = Zero;
+        forAll(C, celli)
+        {
+            const label k = owner_[celli];
+            if (k < 0) continue;
+            const particleInfo& pk = particles_[k];
+            const scalar R = 0.5*pk.d;
+            const vector r(C[celli] - pk.x);
+            const scalar dist = mag(r);
+            const scalar h = Foam::cbrt(V[celli]);
+            const vector Urig(pk.U + (pk.omega ^ r));
+            vector Utar;
+            if (dist <= R)
+            {
+                Utar = Urig;
+            }
+            else if (dist < R + reconstructBand_*h)
+            {
+                const vector n(r/max(dist, VSMALL));
+                const point probe(pk.x + (dist + h)*n);
+                const label cp = mesh_.findCell(probe);
+                if (cp < 0)
+                {
+                    continue;
+                }
+                const vector Uref(UI.interpolate(probe, cp));
+                const vector Us(pk.U + (pk.omega ^ (R*n)));
+                Utar = Us + (Uref - Us)*(dist - R)/(dist + h - R);
+            }
+            else
+            {
+                continue;
+            }
+            f[celli] = rho_[celli]*rdt*(Utar - U[celli]);
+        }
+        fIB_.correctBoundaryConditions();
+        return tmp<volVectorField>::New("fIBsrc", fIB_);
+    }
+
+    volScalarField lamF("lamF", lambda_);
+    if (forcingThreshold_ > 0)
+    {
+        lamF = pos(lambda_ - forcingThreshold_);
+    }
+    if (forcingMemory_)
+    {
+        fIB_ = lamF*(fIB_ + rho_*rDt*(Ut_ - U));
+    }
+    else
+    {
+        fIB_ = lamF*rho_*rDt*(Ut_ - U);
+    }
     fIB_.correctBoundaryConditions();
     return tmp<volVectorField>::New("fIBsrc", fIB_);
 }
@@ -913,7 +1064,7 @@ void Foam::resolvedCoupling::correctVelocity
     {
         const scalar l = lam[celli];
         const label k = owner_[celli];
-        if (l <= 0 || k < 0)
+        if (k < 0 || (l <= 0 && !(forcingReconstruct_ && directForcing_)))
         {
             continue;
         }
@@ -955,6 +1106,30 @@ void Foam::resolvedCoupling::correctVelocity
     }
 
     U.correctBoundaryConditions();
+
+    if (debugIB_ && np)
+    {
+        // Symmetry diagnostics for particle 0
+        vector cen(Zero), uIn(Zero), fP(Zero), fM(Zero);
+        scalar vs = 0;
+        forAll(lam, celli)
+        {
+            if (lam[celli] <= 0 || owner_[celli] != 0) continue;
+            const vector r(C[celli] - particles_[0].x);
+            cen += lam[celli]*V[celli]*r;
+            vs += lam[celli]*V[celli];
+            uIn += lam[celli]*V[celli]*Uc[celli];
+            const vector f(-fIB_[celli]*V[celli]);
+            if (r.x() > 0) fP += f; else fM += f;
+        }
+        reduce(cen, sumOp<vector>()); reduce(vs, sumOp<scalar>());
+        reduce(uIn, sumOp<vector>()); reduce(fP, sumOp<vector>());
+        reduce(fM, sumOp<vector>());
+        Info<< "IBdebug: lambda centroid offset " << cen/max(vs, VSMALL)
+            << " mean inner U " << uIn/max(vs, VSMALL)
+            << " Fibm(x>0) " << fP << " Fibm(x<0) " << fM
+            << " Up " << particles_[0].U << " xp " << particles_[0].x << endl;
+    }
 
     Pstream::listReduce(Fibm, sumOp<vector>());
     Pstream::listReduce(Tibm, sumOp<vector>());

@@ -12,7 +12,7 @@
     (
         "phiHbyA",
         fvc::flux(HbyA)
-      + alphacf*fvc::interpolate(rho*rAUc)*fvc::ddtCorr(U, phi)
+      + coupling.ddtCorrCoeff()*alphacf*fvc::interpolate(rho*rAUc)*fvc::ddtCorr(U, phi)
     );
     MRF.makeRelative(phiHbyA);
     adjustPhi(phiHbyA, U, p_rgh);

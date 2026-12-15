@@ -1,5 +1,5 @@
 import math, os, sys
-case=sys.argv[1]; theta=float(sys.argv[2])
+case=sys.argv[1]; theta=float(sys.argv[2]); ref=float(sys.argv[3]) if len(sys.argv)>3 else 1.0; v0=float(sys.argv[4]) if len(sys.argv)>4 else 0.3
 os.makedirs(case+'/system',exist_ok=True); os.makedirs(case+'/constant',exist_ok=True); os.makedirs(case+'/0.orig',exist_ok=True)
 mm=1e-3
 a=2.5*mm; b=5*mm; W=7.5*mm; R=20*mm; zc=3.5*mm; zbot=-60*mm; ztop=50*mm
@@ -30,7 +30,7 @@ def blk(q,n1,n2,grade):
     assert area(q)>0, q
     v=[idx[(k,1)] for k in q]+[idx[(k,-1)] for k in q]
     blocks.append(f"hex ({' '.join(map(str,v))}) ({n1} {n2} 1) simpleGrading ({grade[0]} {grade[1]} 1)")
-NA=24; NR1=40; NR2=16; NRf=34; NZb=70; NZt=60
+NA,NR1,NR2,NRf,NZb,NZt=[int(round(n*ref)) for n in (24,40,16,34,70,60)]
 # ring a->b: direction1 radial? choose q0->q1 along arc, q0->q3 radial outward
 # CCW check handles order; arc direction from S to N is CCW? test
 blk(['Sa','Sb','Mb1','Ma1'],NR1,NA,(6,1))
@@ -103,7 +103,7 @@ sixDoFRigidBodyMotionCoeffs
     centreOfMass (0 0 {zc});
     mass {m:.9g};   // 5-degree wedge share of the 5 mm glass sphere
     momentOfInertia ({I:.6g} {I:.6g} {I:.6g});
-    velocity (0 0 -0.3);
+    velocity (0 0 {-v0});
     rho rho;
     report on;
     accelerationRelaxation 0.7;
@@ -135,9 +135,9 @@ F('0.orig/pointDisplacement','pointVectorField','pointDisplacement',"dimensions 
  "    bottom { type fixedValue; value uniform (0 0 0); }\n    atmosphere { type fixedValue; value uniform (0 0 0); }\n"+wedge+"}\n")
 F('system/setFieldsDict','dictionary','setFieldsDict',
  "defaultFieldValues ( volScalarFieldValue alpha.water 0 );\nregions ( boxToCell { box (-1 -1 -1) (1 1 0); fieldValues ( volScalarFieldValue alpha.water 1 ); } );\n")
-F('system/controlDict','dictionary','controlDict',"""application interFoam;
-startFrom startTime; startTime 0; stopAt endTime; endTime 0.06;
-deltaT 1e-6; writeControl adjustable; writeInterval 0.005; purgeWrite 0;
+F('system/controlDict','dictionary','controlDict',f"""application interFoam;
+startFrom startTime; startTime 0; stopAt endTime; endTime {0.0135/v0+0.0005:.4g};
+deltaT 1e-6; writeControl adjustable; writeInterval {0.0015/v0:.3g}; purgeWrite 0;
 writeFormat binary; writePrecision 8; timeFormat general; timePrecision 6; runTimeModifiable yes;
 adjustTimeStep yes; maxCo 0.3; maxAlphaCo 0.3; maxDeltaT 2e-5;
 """)
