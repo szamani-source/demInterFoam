@@ -140,6 +140,10 @@ Foam::resolvedCoupling::resolvedCoupling
     shellST_(dict_.getOrDefault<bool>("shellSurfaceTension", true)),
     haveShell0_(false),
     clSlipTol_(dict_.getOrDefault<scalar>("contactLineSlipTolerance", 0.01)),
+    nSlipLayers_(dict_.getOrDefault<label>("contactLineSlipLayers", 3)),
+    interiorAlpha_(dict_.getOrDefault<scalar>("interiorAlpha", -1)),
+    solidFaceTransport_(dict_.getOrDefault<bool>("solidFaceTransport", false)),
+    syncRhoOld_(dict_.getOrDefault<bool>("syncRhoOld", true)),
     clSampleOffset_(dict_.getOrDefault<scalar>("contactLineSampleOffset", 1.0)),
     KfPtr_(nullptr),
     KfTimeIndex_(-1),
@@ -707,6 +711,34 @@ Foam::resolvedCoupling::directForcing
             (contactLineSlip_ && mesh_.foundObject<volScalarField>("alpha.water"))
           ? &mesh_.lookupObject<volScalarField>("alpha.water").primitiveField()
           : nullptr;
+
+        // Slip region: free-surface cells, grown by nSlipLayers face
+        // neighbours so the wetted band below the contact line can also
+        // flow along the particle and feed the meniscus
+        boolList slipCell(mesh_.nCells(), false);
+        if (aCL)
+        {
+            forAll(slipCell, ci)
+            {
+                const scalar ac = (*aCL)[ci];
+                slipCell[ci] = (ac > clSlipTol_ && ac < 1 - clSlipTol_);
+            }
+            const labelUList& own = mesh_.owner();
+            const labelUList& nei = mesh_.neighbour();
+            for (label layer = 0; layer < nSlipLayers_; ++layer)
+            {
+                boolList grown(slipCell);
+                forAll(nei, facei)
+                {
+                    if (slipCell[own[facei]] || slipCell[nei[facei]])
+                    {
+                        grown[own[facei]] = true;
+                        grown[nei[facei]] = true;
+                    }
+                }
+                slipCell.transfer(grown);
+            }
+        }
         vectorField& f = fIB_.primitiveFieldRef();
         f = Zero;
         tmp<volVectorField> tinc = tmp<volVectorField>::New("fIBsrc", fIB_);
@@ -745,8 +777,7 @@ Foam::resolvedCoupling::directForcing
                 // sphere entering water drags an air column down with it.
                 if (aCL)
                 {
-                    const scalar ac = (*aCL)[celli];
-                    if (ac > clSlipTol_ && ac < 1 - clSlipTol_)
+                    if (slipCell[celli])
                     {
                         const vector& Uc = U[celli];
                         Utar = (Utar & n)*n + (Uc - (Uc & n)*n);
@@ -848,6 +879,22 @@ Foam::resolvedCoupling::capillaryImplicitSource
 void Foam::resolvedCoupling::extrapolateAlpha(volScalarField& alpha1)
 {
     extrapolateAlphaImpl(alpha1);
+
+    // Test option: uniform interior alpha in the solid cells
+    if (interiorAlpha_ >= 0 && !particles_.empty())
+    {
+        const scalarField& lam = lambda_.primitiveField();
+        scalarField& a = alpha1.primitiveFieldRef();
+        forAll(lam, celli)
+        {
+            if (lam[celli] >= 0.5 && owner_[celli] >= 0)
+            {
+                a[celli] = interiorAlpha_;
+            }
+        }
+        alpha1.correctBoundaryConditions();
+    }
+
     if (conserveVolume_ && !particles_.empty())
     {
         conserveLiquidVolume(alpha1);
@@ -2955,4 +3002,55 @@ void Foam::resolvedCoupling::surfaceIntegralForce
     Pstream::listReduce(T, sumOp<vector>());
     Pstream::listReduce(Mshell, sumOp<vector>());
     Pstream::listReduce(Lshell, sumOp<vector>());
+}
+
+
+void Foam::resolvedCoupling::correctSolidFaceTransport(volScalarField& alpha1)
+{
+    if (!solidFaceTransport_ || particles_.empty() || !phiPtr_ || !alphaPhiPtr_)
+    {
+        return;
+    }
+    const scalarField& lam = lambda_.primitiveField();
+    const surfaceScalarField& phi = *phiPtr_;
+    surfaceScalarField& alphaPhi = const_cast<surfaceScalarField&>(*alphaPhiPtr_);
+    const scalarField& a0 = alpha1.oldTime().primitiveField();
+    scalarField& a = alpha1.primitiveFieldRef();
+    const labelUList& own = mesh_.owner();
+    const labelUList& nei = mesh_.neighbour();
+    const scalarField& V = mesh_.V();
+    const scalar dt = mesh_.time().deltaTValue();
+
+    auto solid = [&](const label c)
+    {
+        return lam[c] >= 0.5 && owner_[c] >= 0;
+    };
+
+    scalar dLiq = 0;
+    forAll(nei, facei)
+    {
+        const label o = own[facei], n = nei[facei];
+        const bool so = solid(o), sn = solid(n);
+        if (so == sn) continue;
+        const scalar F = phi[facei];
+        // Flux leaving the solid cell into the fluid cell
+        label fc = -1;
+        if (so && F > 0) fc = n;
+        else if (sn && F < 0) fc = o;
+        if (fc < 0) continue;
+        const scalar newAP = F*a0[fc];
+        const scalar dAP = newAP - alphaPhi[facei];
+        // Inflow to the fluid cell: +|F| for owner->neighbour when fc = n
+        const scalar sgn = (fc == n) ? 1.0 : -1.0;
+        a[fc] += sgn*dAP*dt/V[fc];
+        dLiq += sgn*dAP*dt;
+        alphaPhi[facei] = newAP;
+    }
+    a = min(max(a, scalar(0)), scalar(1));
+    alpha1.correctBoundaryConditions();
+    reduce(dLiq, sumOp<scalar>());
+    if (debugIB_)
+    {
+        Info<< "solidFaceTransport: liquid volume change " << dLiq << endl;
+    }
 }

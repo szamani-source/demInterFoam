@@ -130,6 +130,17 @@ int main(int argc, char *argv[])
         alpha2 = 1.0 - alpha1;
         rho == alpha1*rho1 + alpha2*rho2;
 
+        // The extrapolation into the particles (and the liquid-volume
+        // correction) rewrites alpha, and so rho, without any mass flux.
+        // Re-base the old-time density so ddt(rho, U) does not read that
+        // as a momentum change (rho - rho0) U0/dt, which the forcing then
+        // cancels and reports as a force on the particle (about rho U^2 A
+        // for a particle crossing the free surface)
+        if (coupling.syncRhoOld())
+        {
+            rho.oldTime() == rho;
+        }
+
         // --- Pressure-velocity PIMPLE corrector loop
         while (pimple.loop())
         {

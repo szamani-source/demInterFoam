@@ -179,6 +179,10 @@ private:
     //  neither 0 nor 1), so contact lines are not pinned
     bool contactLineSlip_;
     scalar clSlipTol_;
+    label nSlipLayers_;
+    scalar interiorAlpha_;
+    bool solidFaceTransport_;
+    bool syncRhoOld_;
     scalar reconstructBand_;
 
     //- Contact-line sampling radius R + offset*h
@@ -590,6 +594,19 @@ public:
         void info() const;
 
         //- Set the advection fluxes used for the face volume fractions
+        //- VOF transport across the particle surface: on faces where
+        //  the flow leaves a solid cell, the volume-fraction flux carries
+        //  the receiving fluid cell's own phase instead of the extrapolated
+        //  interior value (the faces act as walls for the phase transport,
+        //  as in ghost-cell VOF/IB methods). Corrects alpha1 and the stored
+        //  alphaPhi after the advection step.
+        void correctSolidFaceTransport(volScalarField& alpha1);
+
+        bool syncRhoOld() const
+        {
+            return syncRhoOld_ && !particles_.empty();
+        }
+
         void setAdvectionFluxes
         (
             const surfaceScalarField& alphaPhi,

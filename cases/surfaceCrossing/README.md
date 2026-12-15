@@ -17,3 +17,20 @@ Result (Dec 2026, d/h 10): total vertical force on the sphere once submerged
 
 Open problem: the IB force is 2.5-3x too high after the surface crossing, with every force evaluation tried
 (forcing sum, surface integral, stress integral). A moving sphere in single-phase water is fine.
+
+Diagnostics added Dec 15 (crossing at 0.3 m/s, total force once submerged, body-fitted ~1.05e-3 N):
+
+| Variant | Force at 0.025 s |
+|---|---|
+| default | 3.5-4.0e-3 |
+| contactLineSlip (3 layers) | 3.6e-3 |
+| contact angle 90 | 3.9e-3 |
+| solidFaceTransport | 4.1e-3 |
+| interiorAlpha 1 (test) | 3.3e-3 |
+| d/h 20 | 3.9e-3 |
+| syncRhoOld (now default) | 3.7e-3 (early entry 1.3e-3 vs 2.8e-3) |
+
+Slow crossing (0.03 m/s, sigma 0): force = submerged buoyancy + ~1.3e-4 N, so the static part is right and the
+error is dynamic (~rho U^2 A). Body-fitted without surface tension (bfP_s0) also leaves the sphere top dry but
+has the normal force, so the dry top is not the cause. IB shows a surface depression around the sphere where
+the body-fitted run has a raised crown.

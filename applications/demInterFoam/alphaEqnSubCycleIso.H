@@ -38,6 +38,8 @@
         U += fvc::reconstruct(mesh.phi());
     }
 
+    coupling.correctSolidFaceTransport(alpha1);
+
     #include "rhofs.H"
     rhoPhi = advector.getRhoPhi(rho1f, rho2f);
 
