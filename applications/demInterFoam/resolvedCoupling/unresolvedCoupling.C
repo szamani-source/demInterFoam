@@ -207,7 +207,8 @@ void Foam::resolvedCoupling::computeRegimeWeights()
         // A resolved particle needs its boundary layer (thickness about
         // d/sqrt(Re)) covered by a few cells, otherwise the drag comes out
         // too high (wide-tank settling at Re ~2500, d/h 5: about 1.7x).
-        // Warn once per particle when d/h < 0.4 sqrt(Re).
+        // Warn once per particle when d/h < 0.6 sqrt(Re) (reconstructed
+        // forcing: 1.34x drag at d/h 10, 1.00x at d/h 20 for Re 1000).
         if (wResolved_[k] > 0 && !reWarned_.found(particles_[k].id))
         {
             const scalar rhoL = gMax(rho_.primitiveField());
@@ -217,14 +218,14 @@ void Foam::resolvedCoupling::computeRegimeWeights()
             const scalar Re = !inLiquid ? 0 :
                 rhoL*mag(particles_[k].U)*particles_[k].d
                /max(liquidViscosity(), VSMALL);
-            if (particles_[k].d/h < 0.4*Foam::sqrt(Re))
+            if (particles_[k].d/h < 0.6*Foam::sqrt(Re))
             {
                 reWarned_.insert(particles_[k].id);
                 Info<< "resolvedCoupling: WARNING particle "
                     << particles_[k].id << " is resolved with d/h = "
                     << particles_[k].d/h << " at Re = " << Re
                     << "; its boundary layer needs d/h >= "
-                    << 0.4*Foam::sqrt(Re) << ". Drag will be too high;"
+                    << 0.6*Foam::sqrt(Re) << ". Drag will be too high;"
                     << " refine the mesh or treat it as unresolved"
                     << " (raise dhResolved)." << endl;
             }

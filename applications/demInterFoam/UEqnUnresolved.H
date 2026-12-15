@@ -24,27 +24,47 @@
 
     fvOptions.constrain(UEqn);
 
-    if (coupling.useDirectForcing())
+    // Immersed-boundary direct forcing for resolved particles. The force is
+    // computed from the forcing-free predicted velocity (Uhlmann 2005) and,
+    // with nForcingIter > 1, re-applied to the re-solved velocity: the
+    // implicit viscous operator spreads each correction, so a force taken
+    // from the old-time velocity leaves a slip of order nu*dt/h^2 inside
+    // the body (2-4x low drag at low Re)
+    const bool predictForcing =
+        coupling.useDirectForcing() && pimple.momentumPredictor();
+
+    if (coupling.useDirectForcing() && !predictForcing)
     {
         UEqn -= coupling.directForcing(U)();
     }
 
-    if (pimple.momentumPredictor())
-    {
-        solve
-        (
-            UEqn
-         ==
-            fvc::reconstruct
-            (
-                alphacf
-               *(
-                    coupling.surfaceTensionForce(alpha1)
-                  - ghf*fvc::snGrad(rho)
-                  - fvc::snGrad(p_rgh)
-                ) * mesh.magSf()
-            )
-        );
+    const label nSolve =
+        predictForcing ? 1 + max(label(1), coupling.nForcingIter()) : 1;
 
-        fvOptions.correct(U);
+    for (label iter = 0; iter < nSolve; ++iter)
+    {
+        if (predictForcing && iter > 0)
+        {
+            UEqn -= coupling.directForcing(U, iter > 1)();
+        }
+
+        if (pimple.momentumPredictor())
+        {
+            solve
+            (
+                UEqn
+             ==
+                fvc::reconstruct
+                (
+                    alphacf
+                   *(
+                        coupling.surfaceTensionForce(alpha1)
+                      - ghf*fvc::snGrad(rho)
+                      - fvc::snGrad(p_rgh)
+                    ) * mesh.magSf()
+                )
+            );
+
+            fvOptions.correct(U);
+        }
     }

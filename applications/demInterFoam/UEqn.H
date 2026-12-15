@@ -58,4 +58,31 @@
 
             fvOptions.correct(U);
         }
+
+        // Further forcing passes on the re-solved velocity: the implicit
+        // viscous/convective operator spreads each correction, so one pass
+        // leaves a slip of order nu*dt/h^2 inside the body
+        for (label iter = 1; iter < coupling.nForcingIter(); ++iter)
+        {
+            UEqn -= coupling.directForcing(U, true)();
+
+            if (pimple.momentumPredictor())
+            {
+                solve
+                (
+                    UEqn
+                 ==
+                    fvc::reconstruct
+                    (
+                        (
+                            coupling.surfaceTensionForce(alpha1)
+                          - ghf*fvc::snGrad(rho)
+                          - fvc::snGrad(p_rgh)
+                        ) * mesh.magSf()
+                    )
+                );
+
+                fvOptions.correct(U);
+            }
+        }
     }

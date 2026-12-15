@@ -128,8 +128,9 @@ Foam::resolvedCoupling::resolvedCoupling
     lockRotation_(dict_.getOrDefault<bool>("lockRotation", false)),
     debugIB_(dict_.getOrDefault<bool>("debugIB", false)),
     forcingThreshold_(dict_.getOrDefault<scalar>("forcingThreshold", 0)),
-    forcingReconstruct_(dict_.getOrDefault<bool>("forcingReconstruct", false)),
+    forcingReconstruct_(dict_.getOrDefault<bool>("forcingReconstruct", true)),
     reconstructBand_(dict_.getOrDefault<scalar>("reconstructBand", 1.0)),
+    nForcingIter_(dict_.getOrDefault<label>("nForcingIter", 2)),
     clSampleOffset_(dict_.getOrDefault<scalar>("contactLineSampleOffset", 1.0)),
     KfPtr_(nullptr),
     KfTimeIndex_(-1),
@@ -268,7 +269,14 @@ Foam::resolvedCoupling::resolvedCoupling
     pCell_(),
     paraboloidAlphaTol_(dict_.getOrDefault<scalar>("paraboloidAlphaTol", 0.05)),
     wallMirror_(dict_.getOrDefault<bool>("wallMirror", true)),
-    retraction_(dict_.getOrDefault<scalar>("surfaceRetraction", 0.3)),
+    retraction_
+    (
+        dict_.getOrDefault<scalar>
+        (
+            "surfaceRetraction",
+            dict_.getOrDefault<bool>("forcingReconstruct", true) ? 0 : 0.3
+        )
+    ),
     projectedFitPoints_(dict_.getOrDefault<bool>("projectedFitPoints", true)),
     kernelCells_(dict_.getOrDefault<scalar>("kernelCells", 3.0)),
     alphacMin_(dict_.getOrDefault<scalar>("alphacMin", 0.3)),
@@ -655,8 +663,19 @@ void Foam::resolvedCoupling::updateSolidFraction()
 
 
 Foam::tmp<Foam::volVectorField>
-Foam::resolvedCoupling::directForcing(const volVectorField& U)
+Foam::resolvedCoupling::directForcing
+(
+    const volVectorField& U,
+    const bool accumulate
+)
 {
+    // With accumulate, the returned field is the increment for the
+    // re-solved velocity and fIB_ holds the running total
+    vectorField fPrev(mesh_.nCells(), Zero);
+    if (accumulate)
+    {
+        fPrev = fIB_.primitiveField();
+    }
     const dimensionedScalar rDt
     (
         "rDt", dimless/dimTime, 1.0/mesh_.time().deltaTValue()
@@ -677,6 +696,7 @@ Foam::resolvedCoupling::directForcing(const volVectorField& U)
         interpolationCellPoint<vector> UI(U);
         vectorField& f = fIB_.primitiveFieldRef();
         f = Zero;
+        tmp<volVectorField> tinc = tmp<volVectorField>::New("fIBsrc", fIB_);
         forAll(C, celli)
         {
             const label k = owner_[celli];
@@ -711,8 +731,11 @@ Foam::resolvedCoupling::directForcing(const volVectorField& U)
             }
             f[celli] = rho_[celli]*rdt*(Utar - U[celli]);
         }
+        tinc.ref().primitiveFieldRef() = f;
+        tinc.ref().correctBoundaryConditions();
+        f += fPrev;
         fIB_.correctBoundaryConditions();
-        return tmp<volVectorField>::New("fIBsrc", fIB_);
+        return tinc;
     }
 
     volScalarField lamF("lamF", lambda_);
@@ -729,7 +752,13 @@ Foam::resolvedCoupling::directForcing(const volVectorField& U)
         fIB_ = lamF*rho_*rDt*(Ut_ - U);
     }
     fIB_.correctBoundaryConditions();
-    return tmp<volVectorField>::New("fIBsrc", fIB_);
+    tmp<volVectorField> tinc = tmp<volVectorField>::New("fIBsrc", fIB_);
+    if (accumulate)
+    {
+        fIB_.primitiveFieldRef() += fPrev;
+        fIB_.correctBoundaryConditions();
+    }
+    return tinc;
 }
 
 

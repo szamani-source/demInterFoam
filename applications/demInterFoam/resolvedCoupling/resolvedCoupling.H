@@ -164,6 +164,10 @@ private:
 
     //- Linear velocity reconstruction in the first fluid layer
     bool forcingReconstruct_;
+
+    //- Number of forcing passes per momentum predictor (>1 re-applies the
+    //  forcing to the re-solved velocity so no-slip holds at large dt)
+    label nForcingIter_;
     scalar reconstructBand_;
 
     //- Contact-line sampling radius R + offset*h
@@ -511,7 +515,16 @@ public:
 
         //- Direct forcing: compute (and store) f = lambda rho (Ut - U)/dt
         //  from the predicted velocity U
-        tmp<volVectorField> directForcing(const volVectorField& U);
+        tmp<volVectorField> directForcing
+        (
+            const volVectorField& U,
+            const bool accumulate = false
+        );
+
+        label nForcingIter() const
+        {
+            return nForcingIter_;
+        }
 
         //- Weight of the ddtCorr (Rhie-Chow time) term in the flux
         scalar ddtCorrCoeff() const { return ddtCorrCoeff_; }
