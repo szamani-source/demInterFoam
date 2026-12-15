@@ -227,8 +227,34 @@
         return tres;
     };
 
-    const scalarField maskG(pos(smearCutoff - alpha1.primitiveField()));
-    const scalarField maskL(pos(alpha1.primitiveField() - (1 - smearCutoff)));
+    // Sources only in cells that are pure (to within smearCutoff) and whose
+    // face neighbours are pure too, so no interface cell sees the dilatation
+    // (otherwise the Stefan flow blows liquid fragments off the interface)
+    scalarField maskG(pos(smearCutoff - alpha1.primitiveField()));
+    scalarField maskL(pos(alpha1.primitiveField() - (1 - smearCutoff)));
+    {
+        const scalarField& a = alpha1.primitiveField();
+        forAll(nei, facei)
+        {
+            const label o = own[facei], n = nei[facei];
+            if (a[n] > smearCutoff) maskG[o] = 0;
+            if (a[o] > smearCutoff) maskG[n] = 0;
+            if (a[n] < 1 - smearCutoff) maskL[o] = 0;
+            if (a[o] < 1 - smearCutoff) maskL[n] = 0;
+        }
+        forAll(mesh.boundary(), patchi)
+        {
+            const fvPatch& pp = mesh.boundary()[patchi];
+            if (!pp.coupled()) continue;
+            const labelUList& fc = pp.faceCells();
+            const scalarField aN(alpha1.boundaryField()[patchi].patchNeighbourField());
+            forAll(fc, i)
+            {
+                if (aN[i] > smearCutoff) maskG[fc[i]] = 0;
+                if (aN[i] < 1 - smearCutoff) maskL[fc[i]] = 0;
+            }
+        }
+    }
 
     if (evapActive && mag(mTot) > VSMALL)
     {

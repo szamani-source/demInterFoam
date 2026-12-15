@@ -27,7 +27,10 @@ if __name__ == '__main__':
         out[case] = [(float(t),) + mean_T(case, t, P) for t in ts]
     P = json.load(open(os.path.join(sys.argv[1], 'params.json')))
     tt = sorted({x[0] for v in out.values() for x in v})
-    R = P['R']; Rinf = 1.2407*P['L']
+    # equivalent radius of the discretised drop (octant volume x 8)
+    Vl0 = out[sys.argv[1]][0][2]*8
+    R = (3*Vl0/(4*np.pi))**(1/3); Rinf = 1.2407*P['L']
+    print(f'equivalent R = {R*1e6:.3f} um (nominal {P["R"]*1e6:.1f})')
     ref = solve(P, 'spherical', R, Rinf - R, tt, nl=100, ng=1500, dt=2e-6, stretch=200)
     for (t, c, T, f) in ref:
         Vl = 4/3*np.pi*(f[1:101]**3 - f[:100]**3)

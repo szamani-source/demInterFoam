@@ -29,7 +29,7 @@ const word interfaceDistance = evapProperties.getOrDefault<word>("interfaceDista
 const scalar thetaMin = evapProperties.getOrDefault<scalar>("thetaMin", 0.05);
 // Hardt-Wondra smearing of the volumetric source
 const scalar smearWidth = evapProperties.getOrDefault<scalar>("smearWidth", 1.0);
-const scalar smearCutoff = evapProperties.getOrDefault<scalar>("smearCutoff", 1e-3);
+const scalar smearCutoff = evapProperties.getOrDefault<scalar>("smearCutoff", 1e-6);
 // liquidSink: HardtWondra (smeared liquid sink in the continuity equation,
 // interface recedes by advection; default) | sharp (sink in the volume-
 // fraction equation, liquid at rest)
