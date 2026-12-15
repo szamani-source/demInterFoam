@@ -700,6 +700,8 @@ void Foam::resolvedCoupling::addUnresolvedForces
     }
 
     const scalar Cm = 0.5;
+    addedMass_.setSize(np);
+    addedMass_ = 0;
     forAll(particles_, k)
     {
         if (wResolved_[k] >= 1)
@@ -755,10 +757,18 @@ void Foam::resolvedCoupling::addUnresolvedForces
             Fcap_[k] = Fn*nG[k];
             capPhi_[k] = phi;
         }
+        // Implicit form: only the fluid acceleration stays on the right;
+        // the particle acceleration goes into the mass (moveParticles)
         const vector Fam
         (
-            Cm*rhoAM*Vp*(DUf[k] - (v - Uprev_[k])/max(dt, VSMALL))
+            implicitAddedMass_
+          ? vector(Cm*rhoAM*Vp*DUf[k])
+          : vector(Cm*rhoAM*Vp*(DUf[k] - (v - Uprev_[k])/max(dt, VSMALL)))
         );
+        if (implicitAddedMass_)
+        {
+            addedMass_[k] = (1 - wResolved_[k])*Cm*rhoAM*Vp;
+        }
         // Entry impulse: the added mass grows as the particle crosses the
         // free surface, d(m_a)/dt = Cm Vp d(rho)/dt along the path, and
         // takes momentum -(v - u) dm_a/dt from the particle (von Karman).
@@ -771,6 +781,14 @@ void Foam::resolvedCoupling::addUnresolvedForces
             Fent = -dma*(v - Uf[k]);
         }
         const vector Fu(Fd + Fp + Fam + Fent + Fcap_[k]);
+        if (debugIB_ && mag(Fu) > 50*particles_[k].mass*mag(gv))
+        {
+            Pout<< "unresolvedForce " << particles_[k].id << " x " << particles_[k].x
+                << " Fd " << Fd << " Fp " << Fp << " Fam " << Fam
+                << " Fent " << Fent << " Fcap " << Fcap_[k]
+                << " Uf " << Uf[k] << " DUf " << DUf[k] << " gP " << gP[k]
+                << endl;
+        }
         const scalar wR = wResolved_[k];
         if (k < force_.size())
         {
@@ -813,6 +831,23 @@ void Foam::resolvedCoupling::addUnresolvedForces
     vectorField& fc = fCapF_.primitiveFieldRef();
     fc = Zero;
     const scalarField& V = mesh_.V();
+    // Mass weighting (capillaryReactionMassWeighted): the kernel weights
+    // are multiplied by the cell density, so the reaction goes to the
+    // liquid side of the meniscus. Volume weighting puts the same force
+    // density on gas cells, which accelerates the gas ~1000x faster
+    // (diverged for particles sitting on bubble surfaces)
+    scalarList sumRhoW(particles_.size(), Zero);
+    if (capMassWeighted_)
+    {
+        forAll(particles_, k)
+        {
+            forAll(kCells_[k], i)
+            {
+                sumRhoW[k] += kWeights_[k][i]*rho_[kCells_[k][i]];
+            }
+        }
+        Pstream::listReduce(sumRhoW, sumOp<scalar>());
+    }
     forAll(particles_, k)
     {
         if (magSqr(Fcap_[k]) <= 0) continue;
@@ -820,7 +855,12 @@ void Foam::resolvedCoupling::addUnresolvedForces
         forAll(kCells_[k], i)
         {
             const label ci = kCells_[k][i];
-            fc[ci] += wU*Fcap_[k]*kWeights_[k][i]/V[ci];
+            scalar w = kWeights_[k][i];
+            if (capMassWeighted_ && sumRhoW[k] > VSMALL)
+            {
+                w *= rho_[ci]/sumRhoW[k];
+            }
+            fc[ci] += wU*Fcap_[k]*w/V[ci];
         }
     }
     if (kernelMethod_ == "diffusion")

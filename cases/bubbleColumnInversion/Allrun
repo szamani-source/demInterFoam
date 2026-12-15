@@ -1,0 +1,25 @@
+#!/bin/bash
+# Bubble column, 20 light (100 kg/m3) + 20 dense (7800 kg/m3) 2 mm spheres.
+# Placeholders: UIN (sparger air velocity, m/s), ENDTIME (s)
+cd "${0%/*}" || exit 1
+UIN=${UIN:-0.2}; ENDTIME=${ENDTIME:-2.0}
+sed -i "s/UIN/$UIN/" 0.orig/U
+sed -i "s/ENDTIME/$ENDTIME/" system/controlDict
+command -v python3 >/dev/null && python3 makePositions.py  # else run it beforehand
+rm -rf 0 && cp -r 0.orig 0
+blockMesh > log.blockMesh 2>&1
+topoSet > log.topoSet 2>&1
+createPatch -overwrite > log.createPatch 2>&1
+setFields > log.setFields 2>&1
+if [ "${NPROC:-1}" -gt 1 ]; then
+    # Inject in serial (particleDensities are keyed by the injection order,
+    # which is only global on processor 0), then decompose in horizontal
+    # slabs (system/decomposeParDict) and continue in parallel
+    sed -i -e "s/^endTime .*/endTime 0.001;/" -e "s/^writeInterval .*/writeInterval 0.001;/" system/controlDict
+    demInterFoam > log.demInterFoam.serial 2>&1
+    sed -i -e "s/^endTime .*/endTime $ENDTIME;/" -e "s/^writeInterval .*/writeInterval 0.01;/" system/controlDict
+    decomposePar -force -latestTime > log.decomposePar 2>&1
+    mpirun -np $NPROC demInterFoam -parallel > log.demInterFoam 2>&1
+else
+    demInterFoam > log.demInterFoam 2>&1
+fi

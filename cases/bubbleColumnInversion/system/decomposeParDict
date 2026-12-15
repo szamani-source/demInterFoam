@@ -1,0 +1,6 @@
+FoamFile { version 2.0; format ascii; class dictionary; object decomposeParDict; }
+// Horizontal slabs: particle contacts are only missed across slab boundaries
+// (v0.1 limitation), where particles only pass each other in transit
+numberOfSubdomains 4;   // Allrun: NPROC=4 ./Allrun
+method simple;
+coeffs { n (1 1 4); }

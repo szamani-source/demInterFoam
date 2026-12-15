@@ -281,6 +281,25 @@ private:
         //- Enable the unresolved / blended regime
         bool unresolved_;
 
+        //- Optional per-particle densities, indexed by the parcel origId
+        //  (manualInjection order); overrides constantProperties rho0 so
+        //  one cloud can hold particles of different materials
+        scalarList particleRho_;
+
+        //- Implicit added mass for unresolved particles: the particle
+        //  acceleration part of the added-mass force is moved to the left
+        //  side, (m + m_a) dv/dt = F + m_a Du/Dt. Needed for particles
+        //  lighter than ~Cm times the fluid density (explicit lagging of
+        //  dv/dt is unstable there)
+        bool implicitAddedMass_;
+
+        //- Added mass m_a per particle (index k), for the implicit form
+        scalarList addedMass_;
+
+        //- Spread the reaction of the sub-cell capillary force with
+        //  density-weighted kernel weights (to the liquid side)
+        bool capMassWeighted_;
+
         //- Regime limits in d/h: resolved weight 0 below, 1 above
         scalar dhUnresolved_;
         scalar dhResolved_;

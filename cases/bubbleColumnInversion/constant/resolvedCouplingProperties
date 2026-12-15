@@ -1,0 +1,30 @@
+FoamFile { version 2.0; format ascii; class dictionary; object resolvedCouplingProperties; }
+// Unresolved (point-particle) CFD-DEM-VOF: Di Felice drag (Clift-Gauvin Cd),
+// pressure/buoyancy, added mass (implicit), sub-cell capillary force
+unresolved          true;
+dragCd              CliftGauvin;
+implicitAddedMass   true;      // particles 10x lighter than water need it
+contactAngle        90;
+unresolvedCapillary true;
+capillaryReactionMassWeighted true;   // capillary reaction to the liquid side
+clearPatches        (inlet);   // no particle volume on the sparger
+// Surface tension in potential form (low parasitic currents in the air on
+// a coarse mesh; CSF gave 2-9 m/s spurious air velocities at the sparger)
+surfaceForce        potential;
+faceFraction        geometric;
+nMuSmooth           2;
+// Per-particle densities by injection order (kinematicCloudPositions):
+// 0-19 light (expanded polystyrene, 100 kg/m3), 20-39 dense (steel, 7800 kg/m3)
+particleDensities   PARTICLE_DENSITIES;
+// Resolved-IB settings (unused for these particles, d/h = 1)
+nSample         5;
+nExtrapolation  2;
+projection      true;
+maxParticleCo   0.2;
+extrapolation   fujita;
+nPseudo         30;
+correctNormal   false;
+curvature       paraboloid;
+contactGhost    true;
+contactLineForce true;
+conserveLiquidVolume true;

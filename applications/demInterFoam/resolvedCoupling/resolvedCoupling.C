@@ -371,6 +371,21 @@ Foam::resolvedCoupling::resolvedCoupling
 
     const_cast<fvMesh&>(mesh_).setFluxRequired(phiIB_.name());
 
+    implicitAddedMass_ =
+        dict_.getOrDefault<bool>("implicitAddedMass", false);
+    if (implicitAddedMass_)
+    {
+        Info<< "resolvedCoupling: implicit added mass (unresolved)" << endl;
+    }
+    capMassWeighted_ =
+        dict_.getOrDefault<bool>("capillaryReactionMassWeighted", false);
+
+    if (dict_.readIfPresent("particleDensities", particleRho_))
+    {
+        Info<< "resolvedCoupling: " << particleRho_.size()
+            << " per-particle densities (by origId)" << endl;
+    }
+
     Info<< "resolvedCoupling: contactAngle = " << (theta_*180.0/constant::mathematical::pi)
         << " deg, nSample = " << nSample_
         << ", nExtrapolation = " << nExtrapolation_
@@ -390,6 +405,34 @@ void Foam::resolvedCoupling::gatherParticles()
     List<scalarList> all(Pstream::nProcs());
     scalarList& mine = all[Pstream::myProcNo()];
     mine.setSize(nv*cloud_.size());
+
+    // Per-particle densities (by origId) for clouds of mixed materials
+    if (particleRho_.size())
+    {
+        // origId counts injection order only for parcels injected on
+        // processor 0 (inject in serial, then decompose: see the
+        // bubbleColumnInversion Allrun)
+        bool otherProc = false;
+        for (auto& p : cloud_)
+        {
+            const label id = p.origId();
+            if (p.origProc() != 0)
+            {
+                otherProc = true;
+            }
+            else if (id >= 0 && id < particleRho_.size())
+            {
+                p.rho() = particleRho_[id];
+            }
+        }
+        if (returnReduceOr(otherProc))
+        {
+            WarningInFunction
+                << "particleDensities: parcels injected on processors other"
+                << " than 0 keep rho0 (inject in serial, then decompose)"
+                << endl;
+        }
+    }
 
     label i = 0;
     for (const auto& p : cloud_)
@@ -442,15 +485,20 @@ void Foam::resolvedCoupling::moveParticles()
             const scalar m = p.nParticle()*p.mass();
             vector F(m*g);
             vector T(Zero);
+            scalar ma = 0;
 
             const auto iter = forceIndex_.cfind(key(p.origProc(), p.origId()));
             if (iter.good())
             {
                 F += force_[iter.val()];
                 T += torque_[iter.val()];
+                if (implicitAddedMass_ && iter.val() < addedMass_.size())
+                {
+                    ma = addedMass_[iter.val()];
+                }
             }
 
-            p.U() += frac*dt*F/m;
+            p.U() += frac*dt*F/(m + ma);
             if (!lockRotation_)
             {
                 p.angularMomentum() += frac*dt*T/p.nParticle();
