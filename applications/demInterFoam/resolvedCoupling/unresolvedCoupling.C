@@ -240,7 +240,11 @@ void Foam::resolvedCoupling::updateFluidFraction
     const volScalarField& mu
 )
 {
-    if (forceMethod_ == "surface" || forceMethod_ == "stress")
+    if
+    (
+        forceMethod_ == "surface" || forceMethod_ == "stress"
+     || forceMethod_ == "probe" || forceMethod_ == "auto"
+    )
     {
         if (muIB_.valid())
         {

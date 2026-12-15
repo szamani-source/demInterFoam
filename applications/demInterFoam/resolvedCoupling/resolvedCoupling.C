@@ -135,7 +135,11 @@ Foam::resolvedCoupling::resolvedCoupling
     nForcingIter_(dict_.getOrDefault<label>("nForcingIter", 2)),
     dryWetTol_(dict_.getOrDefault<scalar>("dryWetTolerance", 0.01)),
     contactLineSlip_(dict_.getOrDefault<bool>("contactLineSlip", false)),
-    forceMethod_(dict_.getOrDefault<word>("forceMethod", "sum")),
+    forceMethod_(dict_.getOrDefault<word>("forceMethod", "auto")),
+    inertiaForce_(dict_.getOrDefault<word>("inertiaForce", "moving")),
+    probeOffset_(dict_.getOrDefault<scalar>("probeOffset", 1.5)),
+    probeExtrapolate_(dict_.getOrDefault<bool>("probeExtrapolate", true)),
+    blendRe_(dict_.getOrDefault<vector2D>("forceBlendRe", vector2D(10, 100))),
     surfaceOffset_(dict_.getOrDefault<scalar>("surfaceOffset", 1.5)),
     shellST_(dict_.getOrDefault<bool>("shellSurfaceTension", true)),
     haveShell0_(false),
@@ -766,8 +770,8 @@ Foam::resolvedCoupling::directForcing
                 {
                     continue;
                 }
-                const vector Uref(UI.interpolate(probe, cp));
                 const vector Us(pk.U + (pk.omega ^ (R*n)));
+                const vector Uref(UI.interpolate(probe, cp));
                 Utar = Us + (Uref - Us)*(dist - R)/(dist + h - R);
 
                 // Contact-line slip: in free-surface cells next to the
@@ -1311,6 +1315,86 @@ void Foam::resolvedCoupling::correctVelocity
         }
     }
 
+    // Discrete inertia residual of the solved momentum equation over the
+    // body cells: sum lambda V [ddt(rho U) + div(rhoPhi U)]. Unlike the
+    // moving-volume form it stays consistent when the interior density is
+    // reset by extrapolation (water entry: the fixed-frame momentum flux
+    // through a body that is water below and air above is rho U^2 A)
+    List<vector> Fres(np, Zero), Tres(np, Zero);
+    if (mesh_.foundObject<surfaceScalarField>("rhoPhi") && np)
+    {
+        const surfaceScalarField& rhoPhi =
+            mesh_.lookupObject<surfaceScalarField>("rhoPhi");
+        const volVectorField& U0 = U.oldTime();
+        const volScalarField& rho0 = rho_.oldTime();
+        const vectorField conv
+        (
+            fvc::surfaceIntegrate(rhoPhi*fvc::interpolate(U))().primitiveField()
+        );
+        forAll(lam, celli)
+        {
+            const label k = owner_[celli];
+            if (k < 0 || lam[celli] <= 0) continue;
+            const vector res
+            (
+                (rho[celli]*Uc[celli] - rho0[celli]*U0[celli])/dt
+              + conv[celli]
+            );
+            const vector fr(lam[celli]*V[celli]*res);
+            Fres[k] += fr;
+            Tres[k] += ((C[celli] - particles_[k].x) ^ fr);
+        }
+        Pstream::listReduce(Fres, sumOp<vector>());
+        Pstream::listReduce(Tres, sumOp<vector>());
+        if (debugIB_)
+        {
+            Info<< "IBinertia: moving " << Fin[0] << " residual " << Fres[0]
+                << endl;
+
+            // Body-cell sums of the momentum-equation source terms
+            const vectorField fP
+            (
+                fvc::reconstruct(-fvc::snGrad(p_rgh)*mesh_.magSf())()
+               .primitiveField()
+            );
+            vectorField fG(lam.size(), Zero);
+            if (mesh_.foundObject<surfaceScalarField>("ghf"))
+            {
+                fG = fvc::reconstruct
+                (
+                    -mesh_.lookupObject<surfaceScalarField>("ghf")
+                   *fvc::snGrad(rho_)*mesh_.magSf()
+                )().primitiveField();
+            }
+            vectorField fS(fP.size(), Zero);
+            if (alphaPtr_)
+            {
+                fS = fvc::reconstruct
+                (
+                    surfaceTensionForce(*alphaPtr_)*mesh_.magSf()
+                )().primitiveField();
+            }
+            vector sP(Zero), sG(Zero), sS(Zero), sW(Zero);
+            forAll(lam, celli)
+            {
+                if (owner_[celli] != 0 || lam[celli] <= 0) continue;
+                const scalar w = lam[celli]*V[celli];
+                sP += w*fP[celli]; sG += w*fG[celli]; sS += w*fS[celli];
+                sW += w*rho[celli]*g;
+            }
+            reduce(sP, sumOp<vector>()); reduce(sG, sumOp<vector>());
+            reduce(sS, sumOp<vector>()); reduce(sW, sumOp<vector>());
+            Info<< "IBterms: -gradPrgh " << sP << " -ghGradRho " << sG
+                << " surfTens " << sS << " rhoG " << sW
+                << " Fibm " << Fibm[0] << endl;
+        }
+        if (inertiaForce_ == "residual")
+        {
+            Fin = Fres;
+            Tin = Tres;
+        }
+    }
+
     List<vector> Fcl(np, Zero), Tcl(np, Zero);
     if (contactLine_ && alphaPtr_)
     {
@@ -1382,8 +1466,108 @@ void Foam::resolvedCoupling::correctVelocity
 
     List<vector> Fs(np, Zero), Ts(np, Zero), Ms(np, Zero), Ls(np, Zero);
     const bool useSurface =
-        ((forceMethod_ == "surface" || forceMethod_ == "stress") && muIB_.valid());
-    if (useSurface && forceMethod_ == "stress")
+        (
+            (
+                forceMethod_ == "surface" || forceMethod_ == "stress"
+             || forceMethod_ == "probe" || forceMethod_ == "auto"
+            )
+         && muIB_.valid()
+        );
+    // Particle Reynolds number from the probe-averaged fluid velocity
+    List<scalar> ReP(np, Zero);
+    if (useSurface && (forceMethod_ == "probe" || forceMethod_ == "auto"))
+    {
+        // Sharp-interface surface force (Balaras 2004; Yang & Balaras
+        // 2006): pressure and wall shear on the true sphere surface, taken
+        // from the fluid side at probeOffset cells along the normal. The
+        // pressure is carried to the surface hydrostatically with the probe
+        // density. Uses only physical fluid, so the fictitious interior
+        // (air above / water below during entry) and the forcing band do
+        // not enter the force.
+        const volScalarField& pAct = mesh_.lookupObject<volScalarField>("p");
+        const volScalarField& muF = muIB_();
+        interpolationCellPoint<scalar> pI(pAct), rI(rho_), mI(muF);
+        interpolationCellPoint<vector> UI(U);
+        const scalar h0 = Foam::cbrt(gAverage(V));
+        const scalar delta = probeOffset_*h0;
+        List<vector> Uavg(np, Zero);
+        List<scalar> Aw(np, Zero), rAvg(np, Zero), mAvg(np, Zero);
+        forAll(particles_, k)
+        {
+            const particleInfo& pk = particles_[k];
+            const scalar R = 0.5*pk.d;
+            const label N =
+                max(label(400), label(16*constant::mathematical::pi*sqr(R/h0)));
+            const scalar dA = 4*constant::mathematical::pi*sqr(R)/N;
+            const scalar ga = constant::mathematical::pi*(3 - Foam::sqrt(5.0));
+            for (label i = 0; i < N; ++i)
+            {
+                const scalar nz = 1 - 2*(i + 0.5)/N;
+                const scalar nr = Foam::sqrt(max(0.0, 1 - nz*nz));
+                const scalar ph = i*ga;
+                const vector n(nr*Foam::cos(ph), nr*Foam::sin(ph), nz);
+                const point xs(pk.x + R*n);
+                const point xp(xs + delta*n);
+                const label cp = mesh_.findCell(xp);
+                if (cp < 0) continue;
+                const scalar pp = pI.interpolate(xp, cp);
+                const scalar rp = rI.interpolate(xp, cp);
+                const scalar mp = mI.interpolate(xp, cp);
+                const vector Up(UI.interpolate(xp, cp));
+                const vector Us(pk.U + (pk.omega ^ (R*n)));
+                Uavg[k] += dA*Up; Aw[k] += dA; rAvg[k] += dA*rp;
+                mAvg[k] += dA*mp;
+                scalar ps = pp + rp*(g & (xs - xp));
+                vector ur(Up - Us);
+                ur -= (ur & n)*n;
+                vector tau(mp*ur/delta);
+                if (probeExtrapolate_)
+                {
+                    const point xq(xs + (delta + h0)*n);
+                    const label cq = mesh_.findCell(xq);
+                    if (cq >= 0)
+                    {
+                        // Linear extrapolation of the hydrostatically
+                        // shifted pressure; shear from a quadratic
+                        // no-slip profile u = a y + b y^2 through the two
+                        // probes, du/dy(0) = a
+                        const scalar pq =
+                            pI.interpolate(xq, cq)
+                          + rI.interpolate(xq, cq)*(g & (xs - xq));
+                        ps += (ps - pq)*delta/h0;
+                        vector uq(UI.interpolate(xq, cq) - Us);
+                        uq -= (uq & n)*n;
+                        const scalar y1 = delta, y2 = delta + h0;
+                        const vector a
+                        (
+                            (ur*sqr(y2) - uq*sqr(y1))/(y1*y2*(y2 - y1))
+                        );
+                        tau = mp*a;
+                    }
+                }
+                const vector t((-ps*n + tau)*dA);
+                Fs[k] += t;
+                Ts[k] += ((R*n) ^ t);
+            }
+        }
+        Pstream::listReduce(Fs, sumOp<vector>());
+        Pstream::listReduce(Ts, sumOp<vector>());
+        Pstream::listReduce(Uavg, sumOp<vector>());
+        Pstream::listReduce(Aw, sumOp<scalar>());
+        Pstream::listReduce(rAvg, sumOp<scalar>());
+        Pstream::listReduce(mAvg, sumOp<scalar>());
+        forAll(particles_, k)
+        {
+            if (Aw[k] > 0)
+            {
+                const vector Uf(Uavg[k]/Aw[k]);
+                ReP[k] =
+                    (rAvg[k]/Aw[k])*mag(particles_[k].U - Uf)
+                   *particles_[k].d/max(mAvg[k]/Aw[k], SMALL);
+            }
+        }
+    }
+    else if (useSurface && forceMethod_ == "stress")
     {
         // Volume integral of the fluid stress divergence over the solid
         // fraction (as in CFDEMcoupling's resolved solvers): uses the
@@ -1440,7 +1624,34 @@ void Foam::resolvedCoupling::correctVelocity
     forceIndex_.clear();
     forAll(particles_, k)
     {
-        if (useSurface)
+        if (useSurface && forceMethod_ == "auto")
+        {
+            // Forcing sum at low Re (accurate on coarse meshes, where the
+            // probes sit too far out), surface probe at high Re (the sum
+            // over-counts the forcing on a moving body: 1.8x in plain
+            // water at Re 1500), log-linear blend in between
+            const scalar w =
+                min
+                (
+                    max
+                    (
+                        Foam::log(max(ReP[k], SMALL)/blendRe_.x())
+                       /Foam::log(blendRe_.y()/blendRe_.x()),
+                        0.0
+                    ),
+                    1.0
+                );
+            force_[k] =
+                (1 - w)*(Fibm[k] + Fb[k] + Fin[k]) + w*Fs[k] + Fcl[k];
+            torque_[k] =
+                (1 - w)*(Tibm[k] + Tb[k] + Tin[k]) + w*Ts[k] + Tcl[k];
+            Fps[k] = Fs[k];
+            if (debugIB_)
+            {
+                Info<< "IBforce: Re " << ReP[k] << " w " << w << endl;
+            }
+        }
+        else if (useSurface)
         {
             force_[k] = Fs[k] + Fcl[k];
             torque_[k] = Ts[k] + Tcl[k];

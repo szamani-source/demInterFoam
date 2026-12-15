@@ -34,6 +34,7 @@ Description
 #define resolvedCoupling_H
 
 #include "fvCFD.H"
+#include "vector2D.H"
 #include "basicKinematicCollidingCloud.H"
 
 namespace Foam
@@ -428,6 +429,23 @@ private:
     //  sum of the forcing. The forcing sum also collects the free-surface
     //  terms (gh grad(rho), surface tension) of the forced cells.
     word forceMethod_;
+
+    //- Internal-fluid inertia: moving (d/dt of the imposed interior
+    //  momentum) or residual (discrete ddt + convection of the solved
+    //  momentum equation over the body cells)
+    word inertiaForce_;
+
+    //- Probe distance from the surface (cells) for forceMethod probe
+    scalar probeOffset_;
+
+
+    //- Probe force: extrapolate pressure and shear to the surface from
+    //  two probes (at probeOffset and probeOffset + 1 cells)
+    bool probeExtrapolate_;
+
+    //- forceMethod auto: particle Reynolds numbers between which the force
+    //  goes from the forcing sum (low Re) to the surface probe (high Re)
+    vector2D blendRe_;
     scalar surfaceOffset_;
     bool shellST_;
     List<vector> shellMom0_, shellAngMom0_;
