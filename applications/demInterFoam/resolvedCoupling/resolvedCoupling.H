@@ -300,6 +300,9 @@ private:
         //  density-weighted kernel weights (to the liquid side)
         bool capMassWeighted_;
 
+        //- Pressure gradient seen by unresolved particles: point | kernel
+        word pGradSample_;
+
         //- Regime limits in d/h: resolved weight 0 below, 1 above
         scalar dhUnresolved_;
         scalar dhResolved_;

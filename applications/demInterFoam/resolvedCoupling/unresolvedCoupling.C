@@ -678,8 +678,28 @@ void Foam::resolvedCoupling::addUnresolvedForces
         }
     }
     Pstream::listReduce(Uf, sumOp<vector>());
+    // Pressure gradient at the particle: cell-point interpolation (point,
+    // default) or the kernel average (kernel). Next to a wall the
+    // interpolation reads the wall-point values of grad(p), which carry the
+    // one-sided near-wall gradient; light particles touching a wall were
+    // then pressed onto it and held by friction
+    const List<vector> gPk(gP);
+    List<vector> gPdynK(np, Zero);
+    forAll(particles_, k)
+    {
+        forAll(kCells_[k], i)
+        {
+            gPdynK[k] += kWeights_[k][i]*gradPdyn[kCells_[k][i]];
+        }
+    }
+    Pstream::listReduce(gPdynK, sumOp<vector>());
     gP = pointValues(gradP, particles_, pCell_);
-    const List<vector> gPdyn(pointValues(gradPdyn, particles_, pCell_));
+    List<vector> gPdyn(pointValues(gradPdyn, particles_, pCell_));
+    if (pGradSample_ == "kernel" && kernelMethod_ != "diffusion")
+    {
+        gP = gPk;
+        gPdyn = gPdynK;
+    }
     Pstream::listReduce(DUf, sumOp<vector>());
     if (kernelMethod_ == "diffusion")
     {
@@ -781,12 +801,13 @@ void Foam::resolvedCoupling::addUnresolvedForces
             Fent = -dma*(v - Uf[k]);
         }
         const vector Fu(Fd + Fp + Fam + Fent + Fcap_[k]);
-        if (debugIB_ && mag(Fu) > 50*particles_[k].mass*mag(gv))
+        if (debugIB_ && mag(Fu) > 10*particles_[k].mass*mag(gv))
         {
             Pout<< "unresolvedForce " << particles_[k].id << " x " << particles_[k].x
                 << " Fd " << Fd << " Fp " << Fp << " Fam " << Fam
                 << " Fent " << Fent << " Fcap " << Fcap_[k]
                 << " Uf " << Uf[k] << " DUf " << DUf[k] << " gP " << gP[k]
+                << " gPkernel " << gPk[k]
                 << endl;
         }
         const scalar wR = wResolved_[k];

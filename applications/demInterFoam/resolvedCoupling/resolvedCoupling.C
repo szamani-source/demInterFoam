@@ -379,6 +379,8 @@ Foam::resolvedCoupling::resolvedCoupling
     }
     capMassWeighted_ =
         dict_.getOrDefault<bool>("capillaryReactionMassWeighted", false);
+    pGradSample_ =
+        dict_.getOrDefault<word>("particlePressureGradient", "point");
 
     if (dict_.readIfPresent("particleDensities", particleRho_))
     {
