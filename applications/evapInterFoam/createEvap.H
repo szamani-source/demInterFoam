@@ -1,0 +1,127 @@
+// ---- Heat transfer and interface evaporation (evapInterFoam additions)
+
+Info<< "Reading evaporationProperties\n" << endl;
+IOdictionary evapProperties
+(
+    IOobject
+    (
+        "evaporationProperties",
+        runTime.constant(),
+        mesh,
+        IOobject::MUST_READ,
+        IOobject::NO_WRITE
+    )
+);
+
+// Phase 1 (alpha1) is the liquid, phase 2 is the gas
+const bool evapActive = evapProperties.getOrDefault<bool>("evaporation", true);
+const bool latentHeatActive = evapProperties.getOrDefault<bool>("latentHeat", true);
+const bool solveEnergy = evapProperties.getOrDefault<bool>("solveEnergy", true);
+const bool pressureWork = evapProperties.getOrDefault<bool>("pressureWork", true);
+// energyForm: conservative (rho*cp form, default) | original (stock compressibleInterFoam)
+const word energyForm = evapProperties.getOrDefault<word>("energyForm", "conservative");
+// kappaInterpolation: harmonic | linear
+const word kappaInterp = evapProperties.getOrDefault<word>("kappaInterpolation", "harmonic");
+// kappaMixing (cut cells): harmonic | arithmetic
+const word kappaMixing = evapProperties.getOrDefault<word>("kappaMixing", "harmonic");
+// interfaceDistance: alpha (volume-fraction estimate) | cellCentre
+const word interfaceDistance = evapProperties.getOrDefault<word>("interfaceDistance", "alpha");
+const scalar thetaMin = evapProperties.getOrDefault<scalar>("thetaMin", 0.05);
+// Hardt-Wondra smearing of the volumetric source
+const scalar smearWidth = evapProperties.getOrDefault<scalar>("smearWidth", 1.0);
+const scalar smearCutoff = evapProperties.getOrDefault<scalar>("smearCutoff", 1e-3);
+const bool smearSource = evapProperties.getOrDefault<bool>("smearSource", true);
+
+evapCoeffs evap;
+evap.pSatModel = evapProperties.getOrDefault<word>("pSatModel", "IAPWS");
+evap.AntA = evapProperties.getOrDefault<scalar>("A", 0);
+evap.AntB = evapProperties.getOrDefault<scalar>("B", 0);
+evap.AntC = evapProperties.getOrDefault<scalar>("C", 0);
+evap.pSatConst = evapProperties.getOrDefault<scalar>("pSat", 0);
+evap.latentModel = evapProperties.getOrDefault<word>("latentHeatModel", "Watson");
+evap.L0 = evapProperties.getOrDefault<scalar>("L", 2.257e6);
+evap.Wv = evapProperties.getOrDefault<scalar>("Wv", 18.015);
+evap.Wg = evapProperties.getOrDefault<scalar>("Wg", 28.96);
+evap.D0 = evapProperties.getOrDefault<scalar>("D0", 2.6e-5);
+evap.TD0 = evapProperties.getOrDefault<scalar>("TD0", 298.15);
+evap.nD = evapProperties.getOrDefault<scalar>("nD", 1.75);
+evap.pD0 = evapProperties.getOrDefault<scalar>("pD0", 1.01325e5);
+
+Info<< "Reading vapour mass fraction Yv\n" << endl;
+volScalarField Yv
+(
+    IOobject("Yv", runTime.timeName(), mesh, IOobject::MUST_READ, IOobject::AUTO_WRITE),
+    mesh
+);
+
+// Sharp evaporation source (liquid side), kg/m3/s, written for post-processing
+volScalarField mDot
+(
+    IOobject("mDot", runTime.timeName(), mesh, IOobject::NO_READ, IOobject::AUTO_WRITE),
+    mesh,
+    dimensionedScalar(dimDensity/dimTime, Zero)
+);
+
+// Smeared gas-side and liquid-side sources (Hardt-Wondra), kg/m3/s
+volScalarField psiG
+(
+    IOobject("psiG", runTime.timeName(), mesh, IOobject::NO_READ, IOobject::NO_WRITE),
+    mesh,
+    dimensionedScalar(dimDensity/dimTime, Zero),
+    fvPatchFieldBase::zeroGradientType()
+);
+volScalarField psiL("psiL", psiG);
+
+// Volumetric dilatation from phase change [1/s]
+volScalarField::Internal divPC
+(
+    IOobject("divPC", runTime.timeName(), mesh),
+    mesh,
+    dimensionedScalar(dimless/dimTime, Zero)
+);
+// Liquid volume-fraction sink rate [1/s] (positive = evaporation)
+volScalarField::Internal alphaSink("alphaSink", divPC);
+// Vapour and enthalpy carried by the smeared gas source
+volScalarField::Internal YsPsiG("YsPsiG", psiG());
+volScalarField::Internal TsPsiG("TsPsiG", psiG()*dimensionedScalar(dimTemperature, Zero));
+// Latent heat sink [W/m3]
+volScalarField::Internal QL
+(
+    IOobject("QL", runTime.timeName(), mesh),
+    mesh,
+    dimensionedScalar(dimPower/dimVolume, Zero)
+);
+// Implicit interface coupling for Yv in gas cells next to the interface
+volScalarField::Internal YcG
+(
+    IOobject("YcG", runTime.timeName(), mesh),
+    mesh,
+    dimensionedScalar(dimDensity/dimTime, Zero)
+);
+volScalarField::Internal YcYsG("YcYsG", YcG);
+// 1 on faces separating liquid (alpha1 > 0.5) and gas cells, else 0
+surfaceScalarField interfaceFace
+(
+    IOobject("interfaceFace", runTime.timeName(), mesh),
+    mesh,
+    dimensionedScalar(dimless, Zero)
+);
+labelList liquidCells;
+scalarList liquidYs;
+
+// Storage fields with old-time levels for the energy and vapour equations
+volScalarField rhoCp
+(
+    IOobject("rhoCp", runTime.timeName(), mesh),
+    alpha1*rho1*mixture.thermo1().Cp() + alpha2*rho2*mixture.thermo2().Cp()
+);
+rhoCp.oldTime();
+
+volScalarField alphaRho2
+(
+    IOobject("alphaRho2", runTime.timeName(), mesh),
+    alpha2*rho2
+);
+alphaRho2.oldTime();
+
+mesh.setFluxRequired(Yv.name());
