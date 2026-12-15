@@ -7,6 +7,8 @@
 #include "fvcSurfaceIntegrate.H"
 #include "surfaceInterpolate.H"
 #include "fvcDiv.H"
+#include "fvcReconstruct.H"
+#include "fvcLaplacian.H"
 #include "fvcFlux.H"
 #include "fvmLaplacian.H"
 #include "fvmSup.H"
@@ -131,6 +133,13 @@ Foam::resolvedCoupling::resolvedCoupling
     forcingReconstruct_(dict_.getOrDefault<bool>("forcingReconstruct", true)),
     reconstructBand_(dict_.getOrDefault<scalar>("reconstructBand", 1.0)),
     nForcingIter_(dict_.getOrDefault<label>("nForcingIter", 2)),
+    dryWetTol_(dict_.getOrDefault<scalar>("dryWetTolerance", 0.01)),
+    contactLineSlip_(dict_.getOrDefault<bool>("contactLineSlip", false)),
+    forceMethod_(dict_.getOrDefault<word>("forceMethod", "sum")),
+    surfaceOffset_(dict_.getOrDefault<scalar>("surfaceOffset", 1.5)),
+    shellST_(dict_.getOrDefault<bool>("shellSurfaceTension", true)),
+    haveShell0_(false),
+    clSlipTol_(dict_.getOrDefault<scalar>("contactLineSlipTolerance", 0.01)),
     clSampleOffset_(dict_.getOrDefault<scalar>("contactLineSampleOffset", 1.0)),
     KfPtr_(nullptr),
     KfTimeIndex_(-1),
@@ -694,6 +703,10 @@ Foam::resolvedCoupling::directForcing
         const vectorField& C = mesh_.C();
         const scalarField& V = mesh_.V();
         interpolationCellPoint<vector> UI(U);
+        const scalarField* aCL =
+            (contactLineSlip_ && mesh_.foundObject<volScalarField>("alpha.water"))
+          ? &mesh_.lookupObject<volScalarField>("alpha.water").primitiveField()
+          : nullptr;
         vectorField& f = fIB_.primitiveFieldRef();
         f = Zero;
         tmp<volVectorField> tinc = tmp<volVectorField>::New("fIBsrc", fIB_);
@@ -724,6 +737,21 @@ Foam::resolvedCoupling::directForcing
                 const vector Uref(UI.interpolate(probe, cp));
                 const vector Us(pk.U + (pk.omega ^ (R*n)));
                 Utar = Us + (Uref - Us)*(dist - R)/(dist + h - R);
+
+                // Contact-line slip: in free-surface cells next to the
+                // particle only the normal velocity is imposed, so the
+                // contact line can move along the surface. Full no-slip
+                // pins it to the particle (contact-line paradox) and a
+                // sphere entering water drags an air column down with it.
+                if (aCL)
+                {
+                    const scalar ac = (*aCL)[celli];
+                    if (ac > clSlipTol_ && ac < 1 - clSlipTol_)
+                    {
+                        const vector& Uc = U[celli];
+                        Utar = (Utar & n)*n + (Uc - (Uc & n)*n);
+                    }
+                }
             }
             else
             {
@@ -950,6 +978,55 @@ void Foam::resolvedCoupling::extrapolateAlphaImpl(volScalarField& alpha1)
     if (returnReduceAnd(solid.empty()))
     {
         return;
+    }
+
+    // Particles away from the free surface (all fluid next to them dry, or
+    // all wet) take a uniform interior value and are left out of the
+    // extrapolation. Without this the Fujita source cos(theta)|grad alpha|
+    // amplifies round-off in alpha by ~1e5 per time step for theta < 90 deg
+    // and fills a particle falling through air with liquid: its extra
+    // weight and inertia slowed the resolved sphere before it reached the
+    // water.
+    {
+        const label np = particles_.size();
+        scalarField aMin(np, GREAT), aMax(np, -GREAT);
+        const scalarField& a0 = alpha1.primitiveField();
+        forAll(lam, celli)
+        {
+            const label k = owner_[celli];
+            if (k >= 0 && lam[celli] < 0.5)
+            {
+                aMin[k] = min(aMin[k], a0[celli]);
+                aMax[k] = max(aMax[k], a0[celli]);
+            }
+        }
+        Pstream::listReduce(aMin, minOp<scalar>());
+        Pstream::listReduce(aMax, maxOp<scalar>());
+
+        scalarField& a = alpha1.primitiveFieldRef();
+        DynamicList<label> solidC(solid.size());
+        DynamicList<scalar> keyC(key.size());
+        forAll(solid, i)
+        {
+            const label celli = solid[i];
+            const label k = owner_[celli];
+            if (aMax[k] < dryWetTol_)
+            {
+                a[celli] = 0;
+            }
+            else if (aMin[k] > 1 - dryWetTol_)
+            {
+                a[celli] = 1;
+            }
+            else
+            {
+                solidC.append(celli);
+                keyC.append(key[i]);
+            }
+        }
+        solid.transfer(solidC);
+        key.transfer(keyC);
+        alpha1.correctBoundaryConditions();
     }
 
     labelList order(sortedOrder(key));
@@ -1256,17 +1333,87 @@ void Foam::resolvedCoupling::correctVelocity
         }
     }
 
+    List<vector> Fs(np, Zero), Ts(np, Zero), Ms(np, Zero), Ls(np, Zero);
+    const bool useSurface =
+        ((forceMethod_ == "surface" || forceMethod_ == "stress") && muIB_.valid());
+    if (useSurface && forceMethod_ == "stress")
+    {
+        // Volume integral of the fluid stress divergence over the solid
+        // fraction (as in CFDEMcoupling's resolved solvers): uses the
+        // actual pressure p (hydrostatic part gives the buoyancy), so the
+        // interface terms of the p_rgh formulation are not collected
+        const volScalarField& pAct = mesh_.lookupObject<volScalarField>("p");
+        const volScalarField& muF = muIB_();
+        const volVectorField divTau
+        (
+            fvc::div
+            (
+                mesh_.Sf() & fvc::interpolate(muF*dev2(T(fvc::grad(U))))
+            )
+          + fvc::laplacian(muF, U)
+        );
+        const volVectorField gradP(fvc::grad(pAct));
+        forAll(lam, celli)
+        {
+            const label k = owner_[celli];
+            const scalar l = lam[celli];
+            if (k < 0 || l <= 0) continue;
+            const vector r(C[celli] - particles_[k].x);
+            const vector f(l*V[celli]*(-gradP[celli] + divTau[celli]));
+            Fs[k] += f;
+            Ts[k] += (r ^ f);
+        }
+        Pstream::listReduce(Fs, sumOp<vector>());
+        Pstream::listReduce(Ts, sumOp<vector>());
+    }
+    else if (useSurface)
+    {
+        surfaceIntegralForce(U, Fs, Ts, Ms, Ls);
+        // Rate of change of the shell momentum (matched by particle id)
+        if (false && haveShell0_) // superseded by the transport form in surfaceIntegralForce
+        {
+            forAll(particles_, k)
+            {
+                const auto iter =
+                    forceIndex_.cfind
+                    (
+                        key(particles_[k].procId, particles_[k].id)
+                    );
+                if (iter.good() && iter.val() < shellMom0_.size())
+                {
+                    Fs[k] -= (Ms[k] - shellMom0_[iter.val()])/dt;
+                    Ts[k] -= (Ls[k] - shellAngMom0_[iter.val()])/dt;
+                }
+            }
+        }
+    }
+
     force_.setSize(np);
     torque_.setSize(np);
     forceIndex_.clear();
     forAll(particles_, k)
     {
-        force_[k] = Fibm[k] + Fb[k] + Fin[k] + Fcl[k];
-        torque_[k] = Tibm[k] + Tb[k] + Tin[k] + Tcl[k];
+        if (useSurface)
+        {
+            force_[k] = Fs[k] + Fcl[k];
+            torque_[k] = Ts[k] + Tcl[k];
+            Fps[k] = Fs[k];
+        }
+        else
+        {
+            force_[k] = Fibm[k] + Fb[k] + Fin[k] + Fcl[k];
+            torque_[k] = Tibm[k] + Tb[k] + Tin[k] + Tcl[k];
+        }
         forceIndex_.set(key(particles_[k].procId, particles_[k].id), k);
     }
     momInt0_ = M;
     angMomInt0_ = L;
+    if (useSurface)
+    {
+        shellMom0_ = Ms;
+        shellAngMom0_ = Ls;
+        haveShell0_ = true;
+    }
     haveMomInt0_ = true;
 
     // Projection (explicit mode only): restore a divergence-free flux
@@ -2662,3 +2809,150 @@ void Foam::resolvedCoupling::info() const
 
 
 // ************************************************************************* //
+
+
+void Foam::resolvedCoupling::surfaceIntegralForce
+(
+    const volVectorField& U,
+    List<vector>& F,
+    List<vector>& T,
+    List<vector>& Mshell,
+    List<vector>& Lshell
+)
+{
+    const label np = particles_.size();
+    const vector g(g_.value());
+    const volScalarField& p = mesh_.lookupObject<volScalarField>("p");
+    const volScalarField& mu = muIB_();
+    const scalarField& lam = lambda_.primitiveField();
+    const scalarField& rho = rho_.primitiveField();
+    const scalarField& V = mesh_.V();
+    const vectorField& C = mesh_.C();
+    const scalar pi = constant::mathematical::pi;
+
+    const volTensorField gradU(fvc::grad(U));
+    interpolationCellPoint<scalar> pI(p);
+    interpolationCellPoint<vector> UI(U);
+    interpolationCellPoint<tensor> gUI(gradU);
+    interpolationCellPoint<scalar> rhoI(rho_);
+    interpolationCellPoint<scalar> muI(mu);
+
+    // Surface-tension force density in the cells (same face force the
+    // momentum equation uses)
+    volVectorField fST
+    (
+        IOobject("fSTib", mesh_.time().timeName(), mesh_),
+        mesh_,
+        dimensionedVector(dimForce/dimVolume, Zero)
+    );
+    if (alphaPtr_)
+    {
+        fST = fvc::reconstruct(surfaceTensionForce(*alphaPtr_)*mesh_.magSf());
+    }
+
+    List<scalar> rS(np, Zero);
+    forAll(particles_, k)
+    {
+        const particleInfo& pk = particles_[k];
+        const label c0 = mesh_.findCell(pk.x);
+        scalar h = GREAT;
+        if (c0 >= 0) h = Foam::cbrt(V[c0]);
+        reduce(h, minOp<scalar>());
+        if (h > 0.5*GREAT) h = hMin_;
+        rS[k] = 0.5*pk.d + surfaceOffset_*h;
+    }
+
+    vector dW(Zero), dST(Zero), dTr(Zero);
+    const scalar dtS = mesh_.time().deltaTValue();
+    const scalarField& rho0 = rho_.oldTime().primitiveField();
+    const vectorField& U0 = U.oldTime().primitiveField();
+    // Fluid shell between the particle and the integration sphere: weight,
+    // surface tension and momentum
+    forAll(C, celli)
+    {
+        forAll(particles_, k)
+        {
+            const particleInfo& pk = particles_[k];
+            const vector r(C[celli] - pk.x);
+            if (magSqr(r) >= sqr(rS[k]))
+            {
+                continue;
+            }
+            const scalar mf = (1 - lam[celli])*V[celli];
+            if (mf <= 0)
+            {
+                continue;
+            }
+            const vector fk(mf*(rho[celli]*g + (shellST_ ? fST[celli] : vector::zero)));
+            F[k] += fk;
+            if (k == 0) { dW += mf*rho[celli]*g; dST += mf*fST[celli]; }
+            T[k] += (r ^ fk);
+            // Local rate of change of the shell momentum (Reynolds
+            // transport: the moving boundary is handled by the flux term
+            // below, so cells entering or leaving the sphere do not count)
+            const vector dmom
+            (
+                mf*(rho[celli]*U[celli] - rho0[celli]*U0[celli])/dtS
+            );
+            F[k] -= dmom;
+            T[k] -= (r ^ dmom);
+        }
+    }
+
+    // Traction and momentum flux through the integration sphere
+    forAll(particles_, k)
+    {
+        const particleInfo& pk = particles_[k];
+        const scalar R = rS[k];
+        vector Fk(Zero), Tk(Zero);
+        for (label i = 0; i < nPhi_; ++i)
+        {
+            const scalar ph = (i + 0.5)*2*pi/nPhi_;
+            for (label j = 0; j < nTheta_; ++j)
+            {
+                const scalar th = (j + 0.5)*pi/nTheta_;
+                const vector n
+                (
+                    Foam::sin(th)*Foam::cos(ph),
+                    Foam::sin(th)*Foam::sin(ph),
+                    Foam::cos(th)
+                );
+                const point s(pk.x + R*n);
+                const label ci = mesh_.findCell(s);
+                if (ci < 0)
+                {
+                    continue;
+                }
+                const scalar dA = sqr(R)*Foam::sin(th)*(pi/nTheta_)*(2*pi/nPhi_);
+                const scalar ps = pI.interpolate(s, ci);
+                const vector us = UI.interpolate(s, ci);
+                const tensor gu = gUI.interpolate(s, ci);
+                const scalar rs = rhoI.interpolate(s, ci);
+                const scalar ms = muI.interpolate(s, ci);
+                const vector uSurf(pk.U + (pk.omega ^ (R*n)));
+                const vector tr
+                (
+                    -ps*n + ms*((gu + gu.T()) & n)
+                  - rs*us*(us & n)
+                );
+                Fk += tr*dA;
+                Tk += ((R*n) ^ tr)*dA;
+            }
+        }
+        F[k] += Fk;
+        T[k] += Tk;
+        if (k == 0) dTr = Fk;
+    }
+
+    if (debugIB_)
+    {
+        reduce(dW, sumOp<vector>()); reduce(dST, sumOp<vector>()); reduce(dTr, sumOp<vector>());
+        Info<< "IBsurface: traction+flux " << dTr.z() << " shellWeight " << dW.z()
+            << " shellST " << dST.z() << endl;
+    }
+
+    Pstream::listReduce(F, sumOp<vector>());
+    Pstream::listReduce(T, sumOp<vector>());
+    Pstream::listReduce(Mshell, sumOp<vector>());
+    Pstream::listReduce(Lshell, sumOp<vector>());
+}

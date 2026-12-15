@@ -168,6 +168,17 @@ private:
     //- Number of forcing passes per momentum predictor (>1 re-applies the
     //  forcing to the re-solved velocity so no-slip holds at large dt)
     label nForcingIter_;
+
+    //- A particle whose neighbouring fluid has alpha below this (or above
+    //  1 - this) everywhere is treated as dry (wet): uniform interior alpha,
+    //  no contact-angle extrapolation
+    scalar dryWetTol_;
+
+    //- Reconstructed forcing imposes only the normal velocity in
+    //  free-surface cells next to a particle (alpha within tolerance of
+    //  neither 0 nor 1), so contact lines are not pinned
+    bool contactLineSlip_;
+    scalar clSlipTol_;
     scalar reconstructBand_;
 
     //- Contact-line sampling radius R + offset*h
@@ -406,6 +417,27 @@ private:
 
     //- Internal fluid momentum / angular momentum from previous step
     List<vector> momInt0_;
+
+    //- Particle force from a surface integral (pressure, viscous stress,
+    //  momentum flux) on a sphere surfaceOffset cells outside each particle
+    //  plus the fluid shell between it and the particle, instead of the
+    //  sum of the forcing. The forcing sum also collects the free-surface
+    //  terms (gh grad(rho), surface tension) of the forced cells.
+    word forceMethod_;
+    scalar surfaceOffset_;
+    bool shellST_;
+    List<vector> shellMom0_, shellAngMom0_;
+    bool haveShell0_;
+    autoPtr<volScalarField> muIB_;
+
+    void surfaceIntegralForce
+    (
+        const volVectorField& U,
+        List<vector>& F,
+        List<vector>& T,
+        List<vector>& Mshell,
+        List<vector>& Lshell
+    );
     List<vector> angMomInt0_;
     bool haveMomInt0_;
 
