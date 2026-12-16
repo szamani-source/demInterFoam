@@ -300,8 +300,22 @@ void Foam::resolvedCoupling::updateFluidFraction
             max(kernelCells_*hP_[k], kernelDiameters_*particles_[k].d);
         const scalar b = 0.5*w;
         const scalar rCut = 2*w;
+        const scalar skin = kernelSkin_*hP_[k];
+        const bool reuse =
+            skin > 0 && k < kCand_.size()
+         && kCandId_[k] == particles_[k].id
+         && kCandProc_[k] == particles_[k].procId
+         && kCandR_[k] == rCut
+         && magSqr(periodic_.minImage(xk - kCandX_[k])) < sqr(skin);
+        if (reuse)
+        {
+            kCells_[k] = kCand_[k];
+        }
+        else
+        {
+        const scalar rS = rCut + skin;
         kCells_[k] =
-            tree.findBox(treeBoundBox(xk - vector::one*rCut, xk + vector::one*rCut));
+            tree.findBox(treeBoundBox(xk - vector::one*rS, xk + vector::one*rS));
         if (periodic_.active())
         {
             // Kernel cells across cyclic patches: search around each
@@ -312,12 +326,29 @@ void Foam::resolvedCoupling::updateFluidFraction
                 const point xi(xk + sh);
                 const treeBoundBox bi
                 (
-                    xi - vector::one*rCut, xi + vector::one*rCut
+                    xi - vector::one*rS, xi + vector::one*rS
                 );
                 if (!bi.overlaps(tree.bb())) continue;
                 cs.insert(tree.findBox(bi));
             }
             kCells_[k] = cs.sortedToc();
+        }
+        if (skin > 0)
+        {
+            if (kCand_.size() != np)
+            {
+                kCand_.setSize(np);
+                kCandX_.setSize(np, point::max);
+                kCandId_.setSize(np, -1);
+                kCandProc_.setSize(np, -1);
+                kCandR_.setSize(np, -1);
+            }
+            kCand_[k] = kCells_[k];
+            kCandX_[k] = xk;
+            kCandId_[k] = particles_[k].id;
+            kCandProc_[k] = particles_[k].procId;
+            kCandR_[k] = rCut;
+        }
         }
         kWeights_[k].setSize(kCells_[k].size());
         forAll(kCells_[k], i)
@@ -441,19 +472,45 @@ void Foam::resolvedCoupling::updateFluidFraction
         {
             continue;
         }
+        // Coarse-grained parcels (coarseGrainRatio l): a parcel of
+        // diameter D stands for l^3 real particles of diameter D/l, each
+        // with its own drag (Sakai & Koshizuka 2009; Bierwisch et al. 2009)
+        const scalar lCG = coarseGrainRatio_;
         beta_k_[k] =
-            dragCoeff
+            (lCG == 1 ? 1.0 : lCG*lCG*lCG)
+           *dragCoeff
             (
-                particles_[k].d, mag(Uf[k] - particles_[k].U),
+                particles_[k].d/lCG, mag(Uf[k] - particles_[k].U),
                 rhoF[k], muF[k], max(epsF[k], alphacMin_)
             );
-        const scalar bk = (1 - wResolved_[k])*beta_k_[k];
+        scalar bk = (1 - wResolved_[k])*beta_k_[k];
+        vector vk(particles_[k].U);
+        if (implicitDrag_ && bk > 0)
+        {
+            // Partial elimination of the drag (Spalding): the particle
+            // velocity at the end of the step is v' = (m v + dt (Fo + b u))
+            // /(m + b dt), so the drag on the fluid b (v' - u) becomes
+            // b' (v* - u) with b' = b m/(m + b dt), v* = v + dt Fo/m.
+            // Stable when the particle response time is far below dt
+            // (the lagged b (v - u) exchange oscillates at high loading).
+            const scalar dtS = mesh_.time().deltaTValue();
+            const scalar me =
+                particles_[k].mass
+              + (k < addedMass_.size() ? addedMass_[k] : 0);
+            const vector Fo
+            (
+                k < Fother_.size()
+              ? Fother_[k] : vector(particles_[k].mass*g_.value())
+            );
+            vk = particles_[k].U + dtS*Fo/me;
+            bk *= me/(me + bk*dtS);
+        }
         forAll(kCells_[k], i)
         {
             const label ci = kCells_[k][i];
             const scalar kc = bk*kWeights_[k][i]/V[ci];
             K[ci] += kc;
-            KU[ci] += kc*particles_[k].U;
+            KU[ci] += kc*vk;
         }
     }
     if (diffusionKernel)
@@ -502,6 +559,14 @@ Foam::scalar Foam::resolvedCoupling::dragCoeff
     const scalar A = constant::mathematical::pi/4*d*d;
     // beta = 0.5 Cd rho A eps^(2-chi) |Ur|; as Ur -> 0 use the Stokes limit
     // through Cd ~ 23/Re: beta -> 0.5*23*mu*A/(eps d) eps^(2-chi)
+    if (implicitDrag_ && Re <= 1e-6)
+    {
+        // Below the Re floor the expression above tends to zero with Ur
+        // (Cd is frozen at Re = 1e-6); use the Stokes value instead, which
+        // matters for um particles (floor at Ur ~ 0.1 u_Stokes) and for
+        // the implicit coupling coefficients of particles at rest
+        return 3*constant::mathematical::pi*mu*d*Foam::pow(eps, 1 - chi);
+    }
     return 0.5*Cd*rho*A*Foam::pow(eps, 2 - chi)*max(Ur, 1e-12);
 }
 
@@ -753,12 +818,88 @@ void Foam::resolvedCoupling::addUnresolvedForces
         }
     }
     Pstream::listReduce(gPdynK, sumOp<vector>());
+
+    // MP-PIC packing stress (Harris & Crighton 1994; Snider 2001):
+    // tau = Ps theta^beta / max(thetaCp - theta, eps (1 - theta)), with
+    // theta = 1 - alphac the kernel-smoothed solids fraction. The particle
+    // feels -Vp grad(tau)/theta, which replaces individual contacts.
+    List<vector> Fpack(np, Zero);
+    if (packingStress_)
+    {
+        volScalarField tau
+        (
+            IOobject("packingStress", mesh_.time().timeName(), mesh_),
+            mesh_, dimensionedScalar(dimPressure, Zero)
+        );
+        scalarField& tf = tau.primitiveFieldRef();
+        forAll(tf, ci)
+        {
+            const scalar th = min(max(1 - alphac_[ci], 0.0), 1.0);
+            tf[ci] =
+                packPs_*Foam::pow(th, packBeta_)
+               /max(packThetaCp_ - th, packEps_*(1 - th));
+        }
+        tau.correctBoundaryConditions();
+        const volVectorField gradTau(fvc::grad(tau));
+        packTheta_.setSize(np);
+        packTheta_ = 0;
+        forAll(particles_, k)
+        {
+            if (wResolved_[k] >= 1) continue;
+            vector gT(Zero);
+            scalar th = 0;
+            forAll(kCells_[k], i)
+            {
+                const label ci = kCells_[k][i];
+                gT += kWeights_[k][i]*gradTau[ci];
+                th += kWeights_[k][i]*(1 - alphac_[ci]);
+            }
+            const scalar d = particles_[k].d;
+            Fpack[k] = -gT*(constant::mathematical::pi/6*d*d*d);
+            packTheta_[k] = th;
+        }
+        Pstream::listReduce(Fpack, sumOp<vector>());
+        Pstream::listReduce(packTheta_, sumOp<scalar>());
+        forAll(Fpack, k)
+        {
+            Fpack[k] /= max(packTheta_[k], 1e-3);
+        }
+    }
     gP = pointValues(gradP, particles_, pCell_);
     List<vector> gPdyn(pointValues(gradPdyn, particles_, pCell_));
     if (pGradSample_ == "kernel" && kernelMethod_ != "diffusion")
     {
         gP = gPk;
         gPdyn = gPdynK;
+    }
+    if (implicitDrag_)
+    {
+        // The pressure force on the particles lags the pressure by one
+        // step; at solids fraction theta the fluid passes a fraction
+        // theta/(1 - theta) of it back as an opposite pressure gradient,
+        // which gives an odd-even oscillation (unstable above ~0.5).
+        // Relaxing the sampled gradient with the local fluid fraction
+        // eps removes that feedback: g' = g_old + eps (g - g_old).
+        scalarList epsK(np, Zero);
+        forAll(particles_, k)
+        {
+            forAll(kCells_[k], i)
+            {
+                epsK[k] += kWeights_[k][i]*alphac_[kCells_[k][i]];
+            }
+        }
+        Pstream::listReduce(epsK, sumOp<scalar>());
+        if (gPprev_.size() == np && gPdynPrev_.size() == np)
+        {
+            forAll(particles_, k)
+            {
+                const scalar r = min(max(epsK[k], 0.0), 1.0);
+                gP[k] = gPprev_[k] + r*(gP[k] - gPprev_[k]);
+                gPdyn[k] = gPdynPrev_[k] + r*(gPdyn[k] - gPdynPrev_[k]);
+            }
+        }
+        gPprev_ = gP;
+        gPdynPrev_ = gPdyn;
     }
     Pstream::listReduce(DUf, sumOp<vector>());
     if (kernelMethod_ == "diffusion")
@@ -863,7 +1004,14 @@ void Foam::resolvedCoupling::addUnresolvedForces
                 Cm*Vp*max(rhoAM - rhoPrev_[k], 0.0)/max(dt, VSMALL);
             Fent = -dma*(v - Uf[k]);
         }
-        const vector Fu(Fd + Fp + Fam + Fent + Fcap_[k]);
+        const vector Fu(Fd + Fp + Fam + Fent + Fcap_[k] + Fpack[k]);
+        if (implicitDrag_)
+        {
+            if (Fother_.size() != np) Fother_.setSize(np, Zero);
+            Fother_[k] =
+                (1 - wResolved_[k])*(Fp + Fam + Fent + Fcap_[k] + Fpack[k])
+              + particles_[k].mass*g_.value();
+        }
         if (debugIB_)
         {
             const vector gPc

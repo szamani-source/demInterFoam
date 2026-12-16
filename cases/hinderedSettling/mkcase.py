@@ -19,6 +19,9 @@ d = float(sys.argv[3])*1e-6 if len(sys.argv) > 3 else 3e-6
 method = sys.argv[4] if len(sys.argv) > 4 else "dem"
 seed = int(sys.argv[5]) if len(sys.argv) > 5 else 1
 rhoP, L, H, h = 2200.0, 20*d, 100*d, 2*d           # box 20d x 20d x 100d, cells 2d
+# method: dem (real particles), cg<l> (coarse-grained parcels of l^3 particles)
+lCG = float(method[2:]) if method.startswith("cg") else 1.0
+dP = lCG*d                                          # simulated (parcel) diameter
 n = (round(L/h), round(L/h), round(H/h))
 
 if os.path.exists(out): shutil.rmtree(out)
@@ -73,13 +76,13 @@ kn = (rhoP - rhoF)*9.81*0.6*H*d*d/(0.01*d)/100   # soft: Stokes-regime contacts 
 sub("constant/kinematicCloudProperties", r"^\s*kn .*", "        kn                       %g;" % kn)
 sub("constant/kinematicCloudProperties", r"^\s*e  .*", "        e                        0.1;")
 sub("constant/kinematicCloudProperties", r"^\s*contactPatches .*", "        contactPatches           ();")
-sub("constant/kinematicCloudProperties", r"value 0.002;", "value %g;" % d)
+sub("constant/kinematicCloudProperties", r"value 0.002;", "value %g;" % dP)
 sub("constant/kinematicCloudProperties", r"rho0 .*", "rho0            %g;" % rhoP)
 
 # Positions: random sequential addition with periodic minimum-image distance
 random.seed(seed)
-Np = int(round(phi*L*L*H/(math.pi*d**3/6)))
-cell = d*1.01
+Np = int(round(phi*L*L*H/(math.pi*dP**3/6)))
+cell = dP*1.01
 grid = {}
 pts = []
 def key(p): return (int((p[0]+L/2)//cell), int((p[1]+L/2)//cell), int(p[2]//cell))
@@ -88,7 +91,7 @@ tries = 0
 while len(pts) < Np:
     tries += 1
     if tries > 200*Np + 100000: raise SystemExit("could not place %d particles (placed %d)" % (Np, len(pts)))
-    p = (random.uniform(-L/2, L/2), random.uniform(-L/2, L/2), random.uniform(0.55*d, H - 0.55*d))
+    p = (random.uniform(-L/2, L/2), random.uniform(-L/2, L/2), random.uniform(0.55*dP, H - 0.55*dP))
     k = key(p); ok = True
     for i in (-1, 0, 1):
         for j in (-1, 0, 1):
@@ -96,7 +99,7 @@ while len(pts) < Np:
                 for q in grid.get(((k[0]+i) % nx, (k[1]+j) % nx, k[2]+kk), ()):
                     dx = [p[a]-q[a] for a in range(3)]
                     for a in (0, 1): dx[a] -= L*round(dx[a]/L)
-                    if dx[0]**2+dx[1]**2+dx[2]**2 < (1.01*d)**2: ok = False; break
+                    if dx[0]**2+dx[1]**2+dx[2]**2 < (1.01*dP)**2: ok = False; break
                 if not ok: break
             if not ok: break
         if not ok: break
@@ -112,6 +115,7 @@ s = s.replace("PARTICLE_DENSITIES", "(%g)" % rhoP)
 s = re.sub(r"^clearPatches.*\n", "", s, flags=re.M)
 s = re.sub(r"^unresolvedCapillary.*", "unresolvedCapillary false;", s, flags=re.M)
 s = re.sub(r"^contactLineForce.*", "contactLineForce false;", s, flags=re.M)
+s += ("\ncoarseGrainRatio %g;\n" % lCG if lCG != 1 else "")
 s += "\nimplicitDrag true;     // particle response time << fluid time step\ninfoParticles 0;\n// hindered-settling method: %s\n" % method
 open(rc, "w").write(s)
 
@@ -124,6 +128,6 @@ $SOLVER > log.$SOLVER 2>&1
 """)
 os.chmod(os.path.join(out, "Allrun"), 0o755)
 import json
-json.dump(dict(phi=phi, phiActual=len(pts)*math.pi*d**3/6/(L*L*H), N=len(pts), d=d, rhoP=rhoP, L=L, H=H, h=h,
+json.dump(dict(phi=phi, phiActual=len(pts)*math.pi*dP**3/6/(L*L*H), N=len(pts), d=d, rhoP=rhoP, L=L, H=H, h=h,
                u0=u0, tv=tv, T=T, kn=kn, method=method, seed=seed), open(os.path.join(out, "params.json"), "w"), indent=1)
-print("N=%d phi=%.4f u0=%.3e m/s tv=%.3e s kn=%.3e" % (len(pts), len(pts)*math.pi*d**3/6/(L*L*H), u0, tv, kn))
+print("N=%d phi=%.4f u0=%.3e m/s tv=%.3e s kn=%.3e" % (len(pts), len(pts)*math.pi*dP**3/6/(L*L*H), u0, tv, kn))

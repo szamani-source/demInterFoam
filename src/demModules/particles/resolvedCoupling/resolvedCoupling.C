@@ -413,6 +413,23 @@ Foam::resolvedCoupling::resolvedCoupling
         Info<< "resolvedCoupling: implicit added mass (unresolved)" << endl;
     }
     implicitDrag_ = dict_.getOrDefault<bool>("implicitDrag", false);
+    kernelSkin_ = dict_.getOrDefault<scalar>("kernelSkin", 0);
+    coarseGrainRatio_ = dict_.getOrDefault<scalar>("coarseGrainRatio", 1);
+    packingStress_ = dict_.getOrDefault<bool>("packingStress", false);
+    packPs_ = dict_.getOrDefault<scalar>("packPs", 1);
+    packBeta_ = dict_.getOrDefault<scalar>("packBeta", 3);
+    packThetaCp_ = dict_.getOrDefault<scalar>("packThetaCp", 0.6);
+    packEps_ = dict_.getOrDefault<scalar>("packEps", 1e-7);
+    if (packingStress_)
+    {
+        Info<< "resolvedCoupling: MP-PIC packing stress, Ps " << packPs_
+            << " beta " << packBeta_ << " thetaCp " << packThetaCp_ << endl;
+    }
+    if (coarseGrainRatio_ != 1)
+    {
+        Info<< "resolvedCoupling: coarse-grained parcels, ratio "
+            << coarseGrainRatio_ << endl;
+    }
     if (implicitDrag_)
     {
         Info<< "resolvedCoupling: implicit drag in the particle update"

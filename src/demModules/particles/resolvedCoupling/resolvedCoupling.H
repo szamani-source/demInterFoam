@@ -317,8 +317,29 @@ private:
         //  Off by default (explicit kick, validated cases unchanged)
         bool implicitDrag_;
 
+        //- Coarse graining: each parcel of diameter D represents l^3 real
+        //  particles of diameter D/l (drag summed over them); volume, mass,
+        //  buoyancy and contacts use the parcel. 1 = real particles (default)
+        scalar coarseGrainRatio_;
+
+        //- MP-PIC packing stress on point particles (packingStress true;
+        //  coefficients packPs (Pa), packBeta, packThetaCp, packEps).
+        //  Off by default; normally used with the contact model off
+        bool packingStress_;
+        scalar packPs_, packBeta_, packThetaCp_, packEps_;
+        scalarList packTheta_;
+
         //- Drag coefficient beta (kg/s) per particle (index k), point part
         scalarList dragCoeff_;
+
+        //- Non-drag force on each point particle (pressure, added mass,
+        //  capillary, gravity), for the partial elimination of the drag in
+        //  the fluid equation when implicitDrag is on
+        List<vector> Fother_;
+
+        //- Pressure gradient at each point particle in the previous step
+        //  (relaxation of the lagged pressure force, implicitDrag only)
+        List<vector> gPprev_, gPdynPrev_;
 
         //- Spread the reaction of the sub-cell capillary force with
         //  density-weighted kernel weights (to the liquid side)
@@ -407,6 +428,18 @@ private:
         //- Kernel cells and normalised weights per particle (this processor)
         List<labelList> kCells_;
         List<scalarField> kWeights_;
+
+        //- Kernel cell lists kept between steps (Verlet-style skin): the
+        //  cell search uses rCut + skin and is repeated only when the
+        //  particle has moved more than skin; cells in the skin get zero
+        //  weight, so results are unchanged. kernelSkin is the skin in
+        //  local cell sizes (0 = search every step, the default)
+        scalar kernelSkin_;
+        List<labelList> kCand_;
+        List<point> kCandX_;
+        labelList kCandId_;
+        labelList kCandProc_;
+        scalarList kCandR_;
 
         //- Implicit drag coefficient per volume and the kernel-averaged
         //  particle velocity it drives the fluid towards
