@@ -749,6 +749,17 @@ public:
             return particles_.size();
         }
 
+        //- Change the reference liquid volume of conserveLiquidVolume by
+        //  dV (liquid evaporated or condensed during the step); without it
+        //  the correction would refill an evaporating drop
+        void addReferenceLiquidVolume(const scalar dV)
+        {
+            if (Vliq0_ >= 0)
+            {
+                Vliq0_ += dV;
+            }
+        }
+
         bool syncRhoOld() const
         {
             return syncRhoOld_ && !particles_.empty();

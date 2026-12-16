@@ -229,6 +229,8 @@ int main(int argc, char *argv[])
             {
                 // Volume-averaged (model A) equations, MPPICInterFoam form
                 #include "UEqnUnresolved.H"
+                #include "TEqn.H"
+                #include "YEqn.H"
                 while (pimple.correct())
                 {
                     #include "pEqnUnresolved.H"

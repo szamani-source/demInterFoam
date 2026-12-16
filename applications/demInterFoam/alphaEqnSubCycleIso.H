@@ -20,25 +20,22 @@
         const volScalarField& alphac = coupling.alphac();
         if (evapActive)
         {
-            // With phase change the continuity equation gains divPC:
-            // div(phi) = (divPC - d(alphac)/dt - U.grad(alphac))/alphac;
-            // the sharp sink (per cell volume) acts on the fluid volume
+            // With phase change: alpha div(phi) and the sharp sink (per cell
+            // volume), which acts on the fluid volume
             const volScalarField::Internal& sink =
                 phaseChangePtr().alphaSink;
             volScalarField::Internal SpE
             (
                 "alphaSp", 0*sink/dimensionedScalar(dimless, 1)
             );
+            // alpha div(phi) from the discrete flux divergence, as in the
+            // resolved evaporation branch: the advection sees exactly the
+            // flux it moves alpha with (divPC of this step is not yet in
+            // phi, and using it gave an odd-even oscillation of the liquid
+            // pressure of 1e4 Pa)
             volScalarField::Internal SuE
             (
-                "alphaSu",
-                (
-                    alpha1
-                   *(
-                        phaseChangePtr().divPC
-                      - fvc::ddt(alphac)() - (U & fvc::grad(alphac))()
-                    )/alphac()
-                )
+                "alphaSu", alpha1()*fvc::div(phi)()
             );
             forAll(sink, celli)
             {

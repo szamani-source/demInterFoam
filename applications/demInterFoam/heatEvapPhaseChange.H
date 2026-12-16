@@ -22,6 +22,10 @@ if (evapActive)
     (
         alpha1, alpha2, TPtr(), YvPtr(), rho1V, rho2V, k1V, k2V
     );
+    coupling.addReferenceLiquidVolume
+    (
+        phaseChangePtr().dVliqDt*runTime.deltaTValue()
+    );
 }
 if (holdFrame.active())
 {

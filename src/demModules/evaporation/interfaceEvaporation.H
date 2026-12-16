@@ -38,6 +38,10 @@ public:
     word liquidSink;
     bool smearSource;
     scalar pAmbient;
+    //- Rate of change of the liquid volume by phase change [m3/s]
+    //  (-sum mDot V/rho_l, updated by correct()); solvers pass it to the
+    //  particle coupling's liquid-volume conservation
+    scalar dVliqDt = 0;
     evapCoeffs evap;
 
     volScalarField mDot;

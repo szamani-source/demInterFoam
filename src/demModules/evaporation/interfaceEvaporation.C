@@ -267,6 +267,7 @@ void Foam::interfaceEvaporation::correct
 
     // ---- Hardt-Wondra smearing and shifting of the volumetric source
     const scalar mTot = gSum(mDot.primitiveField()*V);
+    dVliqDt = -gSum(mDot.primitiveField()*V/rho1.primitiveField());
 
     auto smearShift = [&]
     (

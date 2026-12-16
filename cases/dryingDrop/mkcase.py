@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Test 2 of the crowded-particle comparison: 50 um water drop holding 3 um
+silica particles, drying in 150 C still air (octant, symmetry planes).
+
+Usage: mkcase.py <base> <out> [method=dem] [phi=0.1] [F=50] [seed=1] key=val...
+  base   : evaporating-drop octant case without particles (wet-bulb case
+           made with tools/evap/mkcase.py + to_incompressible.py)
+  method : dem | cg<l> (coarse-grained parcels) | mppic<l> (parcels, packing
+           stress instead of contacts)
+  F      : drying acceleration (accel=rho, default): liquid density / F,
+           liquid viscosity kept. Real drying of this drop takes ~0.25 s;
+           F = 50 brings the shell stage into a few ms. Capillary number of
+           the receding surface stays ~1e-4, particle Stokes number << 1.
+           accel=diff scales vapour diffusivity and gas conductivity instead
+           (unstable above F ~ 10).
+Options: contactAngle (deg, 30), endTime (s, 0.004), overlap (0.01),
+         sigma (0.072), kp (1: kernelPhaseWeighting)
+"""
+import json, math, os, re, shutil, sys
+import numpy as np
+
+base, out = sys.argv[1], sys.argv[2]
+pos = [a for a in sys.argv[3:] if "=" not in a]
+opt = dict(a.split("=", 1) for a in sys.argv[3:] if "=" in a)
+method = pos[0] if len(pos) > 0 else "dem"
+phi0 = float(pos[1]) if len(pos) > 1 else 0.1
+F = float(pos[2]) if len(pos) > 2 else 50.0
+seed = int(pos[3]) if len(pos) > 3 else 1
+theta = float(opt.get("contactAngle", 30))
+endTime = float(opt.get("endTime", 0.004))
+overlap = float(opt.get("overlap", 0.01))
+sigma = float(opt.get("sigma", 0.072))
+
+P = json.load(open(os.path.join(base, "params.json")))
+R0 = P["R"]
+d = 3e-6
+rhoP = 2200.0
+lCG = float(method[2:]) if method.startswith("cg") else \
+      float(method[5:]) if method.startswith("mppic") else 1.0
+dP = d*lCG
+
+if os.path.exists(out):
+    shutil.rmtree(out)
+os.makedirs(out)
+for f in ["0.orig", "constant", "system", "Allpre", "params.json"]:
+    src = os.path.join(base, f)
+    (shutil.copytree if os.path.isdir(src) else shutil.copy)(src, os.path.join(out, f))
+for f in os.listdir(os.path.join(out, "constant")):
+    if f.startswith("kinematicCloud"):
+        os.remove(os.path.join(out, "constant", f))
+
+def sub(rel, pat, rep, flags=re.M):
+    p = os.path.join(out, rel)
+    s = open(p).read()
+    s2, n = re.subn(pat, rep, s, flags=flags)
+    if n == 0:
+        raise SystemExit("no match for %s in %s" % (pat, rel))
+    open(p, "w").write(s2)
+
+# Physical properties and acceleration
+sub("constant/transportProperties", r"^sigma .*;", "sigma %g;" % sigma)
+ev = open(os.path.join(out, "constant/evaporationProperties")).read()
+D0 = float(re.search(r"^D0 ([^;]*);", ev, re.M).group(1))
+kG = float(re.search(r"kGas ([^;]*);", ev).group(1))
+accel = opt.get("accel", "rho")
+if accel == "diff":
+    # unstable above F ~ 10: the explicit interface coupling needs
+    # D dt/h^2 < ~1
+    sub("constant/evaporationProperties", r"^D0 [^;]*;", "D0 %g;" % (D0*F))
+    sub("constant/evaporationProperties", r"kGas [^;]*;", "kGas %g;" % (kG*F))
+else:
+    # liquid density / F, viscosity kept: the same evaporated mass flux
+    # shrinks the drop F times faster; Re, Ca, particle Stokes number stay
+    # << 1, so the particle kinematics relative to the surface are kept
+    tp = open(os.path.join(out, "constant/transportProperties")).read()
+    m = re.search(r"water \{[^}]*nu ([^;]*); rho ([^;]*);", tp)
+    nuL, rhoL = float(m.group(1)), float(m.group(2))
+    sub("constant/transportProperties", r"(water \{[^}]*)nu [^;]*; rho [^;]*;",
+        r"\g<1>nu %.10g; rho %.10g;" % (nuL*F, rhoL/F))
+sub("system/controlDict", r"endTime [^;]*;", "endTime %g;" % endTime)
+sub("system/controlDict", r"writeInterval [^;]*;", "writeInterval %g;" % (endTime/16))
+fs = open(os.path.join(out, "system/fvSchemes")).read()
+if "alphaRhoPhic" not in fs:
+    sub("system/fvSchemes", r"^(\s*)div\(rhoPhi,U\)(.*)$", r"\1div(rhoPhi,U)\2\n\1div(alphaRhoPhic,U)\2")
+
+# Particles: random non-overlapping in the octant drop (mirror images kept
+# apart too, so the full drop would be non-overlapping)
+rng = np.random.default_rng(seed)
+Nfull = phi0*(R0/(dP/2))**3
+N = int(round(Nfull/8))
+pts = []
+rmax = R0 - 0.6*dP
+tries = 0
+while len(pts) < N and tries < 2000000:
+    tries += 1
+    p = rng.uniform(0, rmax, 3)
+    if np.linalg.norm(p) > rmax or np.any(p < 0.5*dP*1.02):
+        continue
+    if pts and np.min(np.linalg.norm(np.array(pts) - p, axis=1)) < dP*1.02:
+        continue
+    pts.append(p)
+if len(pts) < N:
+    raise SystemExit("placed only %d of %d particles" % (len(pts), N))
+
+w = lambda rel, s: open(os.path.join(out, rel), "w").write(s)
+w("constant/kinematicCloudPositions",
+  "FoamFile { version 2.0; format ascii; class vectorField; object kinematicCloudPositions; }\n(\n"
+  + "\n".join("(%.9e %.9e %.9e)" % tuple(p) for p in pts) + "\n)\n")
+
+# Contacts: overlap*d under the capillary load sigma*d
+mP = rhoP*math.pi/6*dP**3
+kn = sigma*dP/(overlap*dP)
+pc = "\n    particleContacts         false;" if method.startswith("mppic") else ""
+w("constant/kinematicCloudProperties", """FoamFile { version 2.0; format ascii; class dictionary; object kinematicCloudProperties; }
+solution
+{
+    active true; coupled false; transient yes; cellValueSourceCorrection off; maxCo 0.3;
+    interpolationSchemes { rho cell; U cellPoint; mu cell; }
+    integrationSchemes { U Euler; }
+}
+constantProperties { rho0 %g; youngsModulus 1e8; poissonsRatio 0.35; }
+subModels
+{
+    particleForces {}
+    injectionModels
+    {
+        model1
+        {
+            type manualInjection; massTotal 0; parcelBasisType fixed; nParticle 1; SOI 0;
+            positionsFile "kinematicCloudPositions"; U0 (0 0 0);
+            sizeDistribution { type fixedValue; fixedValueDistribution { value %g; } }
+        }
+    }
+    dispersionModel none;
+    patchInteractionModel standardWallInteraction;
+    standardWallInteractionCoeffs { type rebound; e 0; mu 0; }
+    surfaceFilmModel none;
+    stochasticCollisionModel none;
+    collisionModel sphereContact;
+    sphereContactCoeffs
+    {%s
+        kn                       %g;
+        e                        0.1;
+        mu                       0.3;
+        collisionResolutionSteps 20;
+        contactPatches           ();
+    }
+}
+cloudFunctions {}
+""" % (rhoP, dP, pc, kn))
+
+s = """FoamFile { version 2.0; format ascii; class dictionary; object resolvedCouplingProperties; }
+// Demonstrated demInterFoam surface-tension setup
+surfaceForce potential; faceFraction geometric; nMuSmooth 0; curvature paraboloid;
+correctNormal false; contactLineForce false; contactGhost true;
+nSample 5; nExtrapolation 2; projection true; maxParticleCo 0.2; extrapolation fujita; nPseudo 30;
+conserveLiquidVolume true;
+// Point particles
+unresolved true; dragCd CliftGauvin; implicitAddedMass true; implicitDrag true;
+particleDensities (%g);
+unresolvedCapillary true; contactAngle %g; capillaryReactionMassWeighted true;
+kernelPhaseWeighting %s;
+capillaryDtCoeff 1;
+infoParticles -1;
+""" % (rhoP, theta, "true" if opt.get("kp", "1") == "1" else "false")
+if lCG != 1:
+    s += "coarseGrainRatio %g;\n" % lCG
+if method.startswith("mppic"):
+    # stress scale from the capillary pressure 2 sigma/R0 at theta ~ 0.59
+    Ps = 2*sigma/R0*0.01/0.59**3
+    s += "packingStress true;\npackPs %g;\npackBeta 3;\npackThetaCp 0.6;\npackEps 0.01;\n" % Ps
+s += "// drying-drop method: %s\n" % method
+w("constant/resolvedCouplingProperties", s)
+
+w("Allrun", """#!/bin/sh
+cd ${0%%/*} || exit 1
+/root/dem/of.sh "cd /dem/runs/dd/%s && ./Allpre"
+python3 /home/user/deminterfoam/tools/evap/initT.py .
+/root/dem/of.sh "cd /dem/runs/dd/%s && demInterFoam > log.demInterFoam 2>&1"
+""" % (os.path.basename(out), os.path.basename(out)))
+os.chmod(os.path.join(out, "Allrun"), 0o755)
+P.update(dict(method=method, phi0=phi0, F=F, seed=seed, N=len(pts), dP=dP, lCG=lCG,
+              contactAngle=theta, sigma=sigma, kn=kn, endTime=endTime))
+json.dump(P, open(os.path.join(out, "params.json"), "w"), indent=1)
+print("N=%d (full drop %.0f) dP=%.1f um kn=%.3g contact time %.2g s" %
+      (len(pts), Nfull, dP*1e6, kn, math.pi*math.sqrt(mP/2/kn)))
