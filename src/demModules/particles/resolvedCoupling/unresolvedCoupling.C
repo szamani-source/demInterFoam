@@ -782,6 +782,8 @@ void Foam::resolvedCoupling::addUnresolvedForces
     const scalar Cm = 0.5;
     addedMass_.setSize(np);
     addedMass_ = 0;
+    dragCoeff_.setSize(np);
+    dragCoeff_ = 0;
     forAll(particles_, k)
     {
         if (wResolved_[k] >= 1)
@@ -793,6 +795,7 @@ void Foam::resolvedCoupling::addUnresolvedForces
         const vector& v = particles_[k].U;
         const scalar bk = (k < beta_k_.size()) ? beta_k_[k] : 0;
         const vector Fd(bk*(Uf[k] - v));
+        dragCoeff_[k] = (1 - wResolved_[k])*bk;
         // Pressure force = dynamic part + sharp hydrostatic part: the
         // smeared grad p near a 10-cell-wide interface would give buoyancy
         // to a particle still in the gas

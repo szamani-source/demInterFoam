@@ -56,6 +56,7 @@ Description
 #include "indexedOctree.H"
 #include "treeDataFace.H"
 #include <unordered_map>
+#include <algorithm>
 #include <vector>
 #include <cmath>
 #include "Random.H"
@@ -262,10 +263,61 @@ class SphereContact
             F&& f
         )
         {
+            if (gs.empty() || ps.empty()) return;
+            // Bin the ghosts (cell size: largest contact distance) so each
+            // parcel only checks ghosts in its 27 neighbouring bins; the
+            // candidates are visited in their original order, so forces sum
+            // exactly as in the all-pairs loop
+            scalar dMax = 0;
+            for (const PType* p : ps) dMax = max(dMax, p->d());
+            for (const Ghost& g : gs) dMax = max(dMax, g.d);
+            const scalar cs = max(dMax + extra, SMALL);
+            auto keyOf = [cs](const vector& x, long& i, long& j, long& k)
+            {
+                i = long(std::floor(x.x()/cs));
+                j = long(std::floor(x.y()/cs));
+                k = long(std::floor(x.z()/cs));
+            };
+            auto hashOf = [](long i, long j, long k)
+            {
+                return (i*73856093L) ^ (j*19349663L) ^ (k*83492791L);
+            };
+            const label ng = gs.size();
+            std::unordered_map<long, std::vector<label>> bins;
+            bins.reserve(2*ng);
+            std::vector<long> I(ng), J(ng), K(ng);
+            for (label b = 0; b < ng; ++b)
+            {
+                keyOf(gs[b].x, I[b], J[b], K[b]);
+                bins[hashOf(I[b], J[b], K[b])].push_back(b);
+            }
+            std::vector<label> cand;
             for (PType* p : ps)
             {
-                for (const Ghost& g : gs)
+                long i, j, k;
+                keyOf(p->position(), i, j, k);
+                cand.clear();
+                for (long di = -1; di <= 1; ++di)
+                for (long dj = -1; dj <= 1; ++dj)
+                for (long dk = -1; dk <= 1; ++dk)
                 {
+                    auto it = bins.find(hashOf(i + di, j + dj, k + dk));
+                    if (it == bins.end()) continue;
+                    for (const label b : it->second)
+                    {
+                        if
+                        (
+                            I[b] == i + di && J[b] == j + dj && K[b] == k + dk
+                        )
+                        {
+                            cand.push_back(b);
+                        }
+                    }
+                }
+                std::sort(cand.begin(), cand.end());
+                for (const label b : cand)
+                {
+                    const Ghost& g = gs[b];
                     if (g.proc == p->origProc() && g.id == p->origId())
                     {
                         continue;   // own periodic image

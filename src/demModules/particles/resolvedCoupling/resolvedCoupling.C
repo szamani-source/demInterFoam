@@ -412,6 +412,12 @@ Foam::resolvedCoupling::resolvedCoupling
     {
         Info<< "resolvedCoupling: implicit added mass (unresolved)" << endl;
     }
+    implicitDrag_ = dict_.getOrDefault<bool>("implicitDrag", false);
+    if (implicitDrag_)
+    {
+        Info<< "resolvedCoupling: implicit drag in the particle update"
+            << " (unresolved)" << endl;
+    }
     capMassWeighted_ =
         dict_.getOrDefault<bool>("capillaryReactionMassWeighted", false);
     pGradSample_ =
@@ -525,6 +531,7 @@ void Foam::resolvedCoupling::moveParticles()
             vector F(m*g);
             vector T(Zero);
             scalar ma = 0;
+            scalar beta = 0;
 
             const auto iter = forceIndex_.cfind(key(p.origProc(), p.origId()));
             if (iter.good())
@@ -535,9 +542,24 @@ void Foam::resolvedCoupling::moveParticles()
                 {
                     ma = addedMass_[iter.val()];
                 }
+                if (implicitDrag_ && iter.val() < dragCoeff_.size())
+                {
+                    beta = dragCoeff_[iter.val()];
+                }
             }
 
-            p.U() += frac*dt*F/(m + ma);
+            if (beta > 0)
+            {
+                // Backward Euler in the drag
+                const scalar me = m + ma;
+                p.U() =
+                    (me*p.U() + frac*dt*(F + beta*p.U()))
+                   /(me + frac*dt*beta);
+            }
+            else
+            {
+                p.U() += frac*dt*F/(m + ma);
+            }
             if (!lockRotation_)
             {
                 p.angularMomentum() += frac*dt*T/p.nParticle();
@@ -1707,6 +1729,13 @@ void Foam::resolvedCoupling::correctVelocity
         List<scalar> Aw(np, Zero), rAvg(np, Zero), mAvg(np, Zero);
         forAll(particles_, k)
         {
+            // Point particles carry no resolved surface: their force comes
+            // from the point model (wResolved is the same on all processors,
+            // so the collective reduces below stay matched)
+            if (k < wResolved_.size() && wResolved_[k] <= 0)
+            {
+                continue;
+            }
             const particleInfo& pk = particles_[k];
             const scalar R = 0.5*pk.d;
             const label N =
@@ -3646,8 +3675,11 @@ void Foam::resolvedCoupling::logEnergy(const volVectorField& U) const
 
 void Foam::resolvedCoupling::info() const
 {
+    // infoParticles: how many particles to list each step (-1 = all)
+    const label nInfo = dict_.getOrDefault<label>("infoParticles", -1);
     forAll(particles_, k)
     {
+        if (nInfo >= 0 && k >= nInfo) break;
         Info<< "resolvedCoupling: particle " << k
             << " x = " << particles_[k].x
             << " U = " << particles_[k].U

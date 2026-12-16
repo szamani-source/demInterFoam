@@ -309,6 +309,17 @@ private:
         //- Added mass m_a per particle (index k), for the implicit form
         scalarList addedMass_;
 
+        //- Implicit (backward Euler) drag for unresolved particles in the
+        //  particle velocity update: (m + m_a + beta dt) v' = (m + m_a) v
+        //  + dt (F + beta v), with F the force computed with v. Stable for
+        //  particle response times far below the fluid time step (um
+        //  particles in liquid); gives the exact terminal velocity.
+        //  Off by default (explicit kick, validated cases unchanged)
+        bool implicitDrag_;
+
+        //- Drag coefficient beta (kg/s) per particle (index k), point part
+        scalarList dragCoeff_;
+
         //- Spread the reaction of the sub-cell capillary force with
         //  density-weighted kernel weights (to the liquid side)
         bool capMassWeighted_;
