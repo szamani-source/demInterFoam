@@ -1,0 +1,6 @@
+FoamFile { version 2.0; format ascii; class dictionary; object decomposeParDict; }
+// Horizontal slabs. Contacts across processors are handled by referred
+// (ghost) particles in sphereContact.
+numberOfSubdomains 4;   // Allrun: NPROC=4 ./Allrun
+method simple;
+coeffs { n (1 1 4); }

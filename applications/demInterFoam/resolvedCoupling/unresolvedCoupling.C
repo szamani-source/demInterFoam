@@ -302,11 +302,28 @@ void Foam::resolvedCoupling::updateFluidFraction
         const scalar rCut = 2*w;
         kCells_[k] =
             tree.findBox(treeBoundBox(xk - vector::one*rCut, xk + vector::one*rCut));
+        if (periodic_.active())
+        {
+            // Kernel cells across cyclic patches: search around each
+            // periodic image of the particle too
+            labelHashSet cs(kCells_[k]);
+            for (const vector& sh : periodic_.shifts())
+            {
+                const point xi(xk + sh);
+                const treeBoundBox bi
+                (
+                    xi - vector::one*rCut, xi + vector::one*rCut
+                );
+                if (!bi.overlaps(tree.bb())) continue;
+                cs.insert(tree.findBox(bi));
+            }
+            kCells_[k] = cs.sortedToc();
+        }
         kWeights_[k].setSize(kCells_[k].size());
         forAll(kCells_[k], i)
         {
             const label ci = kCells_[k][i];
-            const scalar r2 = magSqr(C[ci] - xk);
+            const scalar r2 = magSqr(periodic_.minImage(C[ci] - xk));
             kWeights_[k][i] =
                 (r2 < sqr(rCut)) ? V[ci]*Foam::exp(-0.5*r2/sqr(b)) : 0;
             sumW[k] += kWeights_[k][i];
@@ -520,7 +537,11 @@ void Foam::resolvedCoupling::addUnresolvedForces
     }
     const label np = particles_.size();
     const scalar dt = mesh_.time().deltaTValue();
-    const volVectorField gradP(fvc::grad(p));
+    volVectorField gradP(fvc::grad(p));
+    if (physicalGradP_ && lastSTF_)
+    {
+        gradP -= fvc::reconstruct(lastSTF_()*mesh_.magSf());
+    }
     // Dynamic part of the pressure gradient, cell by cell: p_rgh jumps by
     // (rho_l - rho_g) g.x across the interface, so its gradient cannot be
     // used next to it; grad p - rho g is smooth in hydrostatics
@@ -564,20 +585,45 @@ void Foam::resolvedCoupling::addUnresolvedForces
         const volVectorField& fn = surf.normal();
         const volScalarField& alpha = *alphaPtr_;
         const volVectorField gA(fvc::grad(alpha));
+        // Coupled boundary faces: neighbour alpha and the direction to the
+        // neighbour cell centre
+        const label nInt = mesh_.nInternalFaces();
+        scalarField aNbrB(mesh_.nBoundaryFaces(), -1);
+        vectorField dNbrB(mesh_.nBoundaryFaces(), Zero);
+        forAll(mesh_.boundary(), patchi)
+        {
+            const fvPatch& pp = mesh_.boundary()[patchi];
+            if (!pp.coupled()) continue;
+            const scalarField an(alpha.boundaryField()[patchi].patchNeighbourField());
+            const vectorField dl(pp.delta());
+            forAll(an, i)
+            {
+                aNbrB[pp.start() - nInt + i] = an[i];
+                dNbrB[pp.start() - nInt + i] = dl[i];
+            }
+        }
+        const indexedOctree<treeDataCell>& cTree = mesh_.cellTree();
         forAll(particles_, k)
         {
             if (wResolved_[k] >= 1) continue;
             const point& x = particles_[k].x;
             labelList search(kCells_[k]);
-            if (kernelMethod_ == "diffusion" && pCell_[k] >= 0)
+            if (kernelMethod_ == "diffusion")
             {
-                labelHashSet nb;
-                for (const label pi : mesh_.cellPoints()[pCell_[k]])
+                // Cells around the particle on every processor, and around
+                // its periodic images
+                const scalar rb = 1.5*hP_[k];
+                labelHashSet nb
+                (
+                    cTree.findBox(treeBoundBox(x - vector::one*rb, x + vector::one*rb))
+                );
+                for (const vector& sh : periodic_.shifts())
                 {
-                    for (const label cj : mesh_.pointCells()[pi])
-                    {
-                        nb.insert(cj);
-                    }
+                    const treeBoundBox bi
+                    (
+                        x + sh - vector::one*rb, x + sh + vector::one*rb
+                    );
+                    if (bi.overlaps(cTree.bb())) nb.insert(cTree.findBox(bi));
                 }
                 search = nb.sortedToc();
             }
@@ -590,21 +636,34 @@ void Foam::resolvedCoupling::addUnresolvedForces
                 {
                     for (const label fi : mesh_.cells()[ci])
                     {
-                        if (!mesh_.isInternalFace(fi)) continue;
-                        const label nb =
-                            (mesh_.faceOwner()[fi] == ci)
-                          ? mesh_.faceNeighbour()[fi]
-                          : mesh_.faceOwner()[fi];
-                        if (alpha[ci] < 0.99 || alpha[nb] > 0.01) continue;
+                        scalar aN;
+                        vector n;
+                        if (mesh_.isInternalFace(fi))
+                        {
+                            const label nb =
+                                (mesh_.faceOwner()[fi] == ci)
+                              ? mesh_.faceNeighbour()[fi]
+                              : mesh_.faceOwner()[fi];
+                            aN = alpha[nb];
+                            n = mesh_.C()[nb] - mesh_.C()[ci];
+                        }
+                        else
+                        {
+                            // processor / cyclic face (aNbrB < 0 otherwise)
+                            aN = aNbrB[fi - nInt];
+                            n = dNbrB[fi - nInt];
+                            if (aN < 0) continue;
+                        }
+                        if (alpha[ci] < 0.99 || aN > 0.01) continue;
                         const point& xf = mesh_.faceCentres()[fi];
-                        const scalar dd = magSqr(xf - x);
+                        const vector dxf(periodic_.minImage(xf - x));
+                        const scalar dd = magSqr(dxf);
                         if (dd < dBest[k])
                         {
-                            vector n(mesh_.C()[nb] - mesh_.C()[ci]);
                             n /= max(mag(n), VSMALL);
                             dBest[k] = dd;
                             nG[k] = n;
-                            sCut[k] = ((x - xf) & n);
+                            sCut[k] = -(dxf & n);
                         }
                     }
                 }
@@ -616,14 +675,15 @@ void Foam::resolvedCoupling::addUnresolvedForces
                 {
                     continue;
                 }
-                const scalar dd = magSqr(fc[ci] - x);
+                const vector dfc(periodic_.minImage(fc[ci] - x));
+                const scalar dd = magSqr(dfc);
                 if (dd < dBest[k])
                 {
                     vector n(fn[ci]/mag(fn[ci]));
                     if ((n & gA[ci]) > 0) n = -n;   // towards the gas
                     dBest[k] = dd;
                     nG[k] = n;
-                    sCut[k] = ((x - fc[ci]) & n);
+                    sCut[k] = -(dfc & n);
                 }
             }
         }
@@ -678,8 +738,28 @@ void Foam::resolvedCoupling::addUnresolvedForces
         }
     }
     Pstream::listReduce(Uf, sumOp<vector>());
+    // Pressure gradient at the particle: cell-point interpolation (point,
+    // default) or the kernel average (kernel). Next to a wall the
+    // interpolation reads the wall-point values of grad(p), which carry the
+    // one-sided near-wall gradient; light particles touching a wall were
+    // then pressed onto it and held by friction
+    const List<vector> gPk(gP);
+    List<vector> gPdynK(np, Zero);
+    forAll(particles_, k)
+    {
+        forAll(kCells_[k], i)
+        {
+            gPdynK[k] += kWeights_[k][i]*gradPdyn[kCells_[k][i]];
+        }
+    }
+    Pstream::listReduce(gPdynK, sumOp<vector>());
     gP = pointValues(gradP, particles_, pCell_);
-    const List<vector> gPdyn(pointValues(gradPdyn, particles_, pCell_));
+    List<vector> gPdyn(pointValues(gradPdyn, particles_, pCell_));
+    if (pGradSample_ == "kernel" && kernelMethod_ != "diffusion")
+    {
+        gP = gPk;
+        gPdyn = gPdynK;
+    }
     Pstream::listReduce(DUf, sumOp<vector>());
     if (kernelMethod_ == "diffusion")
     {
@@ -700,6 +780,8 @@ void Foam::resolvedCoupling::addUnresolvedForces
     }
 
     const scalar Cm = 0.5;
+    addedMass_.setSize(np);
+    addedMass_ = 0;
     forAll(particles_, k)
     {
         if (wResolved_[k] >= 1)
@@ -755,10 +837,18 @@ void Foam::resolvedCoupling::addUnresolvedForces
             Fcap_[k] = Fn*nG[k];
             capPhi_[k] = phi;
         }
+        // Implicit form: only the fluid acceleration stays on the right;
+        // the particle acceleration goes into the mass (moveParticles)
         const vector Fam
         (
-            Cm*rhoAM*Vp*(DUf[k] - (v - Uprev_[k])/max(dt, VSMALL))
+            implicitAddedMass_
+          ? vector(Cm*rhoAM*Vp*DUf[k])
+          : vector(Cm*rhoAM*Vp*(DUf[k] - (v - Uprev_[k])/max(dt, VSMALL)))
         );
+        if (implicitAddedMass_)
+        {
+            addedMass_[k] = (1 - wResolved_[k])*Cm*rhoAM*Vp;
+        }
         // Entry impulse: the added mass grows as the particle crosses the
         // free surface, d(m_a)/dt = Cm Vp d(rho)/dt along the path, and
         // takes momentum -(v - u) dm_a/dt from the particle (von Karman).
@@ -771,6 +861,21 @@ void Foam::resolvedCoupling::addUnresolvedForces
             Fent = -dma*(v - Uf[k]);
         }
         const vector Fu(Fd + Fp + Fam + Fent + Fcap_[k]);
+        if (debugIB_)
+        {
+            const vector gPc
+            (
+                pCell_[k] >= 0 && pCell_[k] < mesh_.nCells()
+              ? gradP[pCell_[k]] : vector::zero
+            );
+            Pout<< "unresolvedForce " << particles_[k].id << " x " << particles_[k].x
+                << " gPcell " << gPc << " Fu " << Fu
+                << " Fd " << Fd << " Fp " << Fp << " Fam " << Fam
+                << " Fent " << Fent << " Fcap " << Fcap_[k]
+                << " Uf " << Uf[k] << " DUf " << DUf[k] << " gP " << gP[k]
+                << " gPkernel " << gPk[k]
+                << endl;
+        }
         const scalar wR = wResolved_[k];
         if (k < force_.size())
         {
@@ -813,6 +918,23 @@ void Foam::resolvedCoupling::addUnresolvedForces
     vectorField& fc = fCapF_.primitiveFieldRef();
     fc = Zero;
     const scalarField& V = mesh_.V();
+    // Mass weighting (capillaryReactionMassWeighted): the kernel weights
+    // are multiplied by the cell density, so the reaction goes to the
+    // liquid side of the meniscus. Volume weighting puts the same force
+    // density on gas cells, which accelerates the gas ~1000x faster
+    // (diverged for particles sitting on bubble surfaces)
+    scalarList sumRhoW(particles_.size(), Zero);
+    if (capMassWeighted_)
+    {
+        forAll(particles_, k)
+        {
+            forAll(kCells_[k], i)
+            {
+                sumRhoW[k] += kWeights_[k][i]*rho_[kCells_[k][i]];
+            }
+        }
+        Pstream::listReduce(sumRhoW, sumOp<scalar>());
+    }
     forAll(particles_, k)
     {
         if (magSqr(Fcap_[k]) <= 0) continue;
@@ -820,7 +942,12 @@ void Foam::resolvedCoupling::addUnresolvedForces
         forAll(kCells_[k], i)
         {
             const label ci = kCells_[k][i];
-            fc[ci] += wU*Fcap_[k]*kWeights_[k][i]/V[ci];
+            scalar w = kWeights_[k][i];
+            if (capMassWeighted_ && sumRhoW[k] > VSMALL)
+            {
+                w *= rho_[ci]/sumRhoW[k];
+            }
+            fc[ci] += wU*Fcap_[k]*w/V[ci];
         }
     }
     if (kernelMethod_ == "diffusion")

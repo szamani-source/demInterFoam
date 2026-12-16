@@ -155,6 +155,43 @@ const bool useIsoAdvector =
     mesh.solverDict(alpha1.name()).getOrDefault<bool>("isoAdvector", false);
 Info<< "Interface advection: "
     << (useIsoAdvector ? "isoAdvector (geometric VoF)" : "MULES") << nl << endl;
+// Periodic planes and the PLIC-RDF reconstruction: OpenFOAM's plicRDF
+// (zoneDistribute::getCyclicPatches) only transforms neighbours across
+// cyclicPolyPatch, so a periodic plane split between processors
+// (processorCyclic) is reconstructed with untransformed neighbour
+// positions. plicRDFperiodic (this solver) uses minimum images instead.
+{
+    const word recon
+    (
+        mesh.solverDict(alpha1.name()).getOrDefault<word>
+        (
+            "reconstructionScheme", "isoAlpha"
+        )
+    );
+    bool hasProcCyc = false, hasCyc = false;
+    for (const polyPatch& pp : mesh.boundaryMesh())
+    {
+        if (isA<processorCyclicPolyPatch>(pp)) hasProcCyc = true;
+        else if (isA<cyclicPolyPatch>(pp)) hasCyc = true;
+    }
+    Pstream::reduceOr(hasProcCyc);
+    Pstream::reduceOr(hasCyc);
+    if (useIsoAdvector && recon == "plicRDF" && hasProcCyc)
+    {
+        FatalErrorInFunction
+            << "reconstructionScheme plicRDF with a periodic (cyclic) plane"
+            << " split between processors (processorCyclic) gives wrong"
+            << " interfaces at that plane in OpenFOAM v2606. Use"
+            << " reconstructionScheme plicRDFperiodic, or keep the cyclic"
+            << " patches on one processor (decomposeParDict constraint"
+            << " preservePatches)." << exit(FatalError);
+    }
+    if (useIsoAdvector && recon == "plicRDF" && hasCyc)
+    {
+        Info<< "Note: cyclic patches with plicRDF; plicRDFperiodic is the"
+            << " decomposition-independent variant" << nl << endl;
+    }
+}
 isoAdvection advector(alpha1, phi, U);
 coupling.setAdvectionFluxes(advector.alphaPhi(), phi);
 

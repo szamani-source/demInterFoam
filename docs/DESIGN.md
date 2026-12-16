@@ -65,8 +65,40 @@ error found in the baseline. Interface force models: capillary, added-mass impul
   At d/h = 10 the capillary effect is only ~30% of what it should be, so the contact-angle model is too weak or under-resolved. A d/h = 20 check was started.
 - Water entry at 2 m/s, theta = 20 deg: the free surface deforms and an air cavity forms. Duez (2007) says a hydrophilic sphere should
   NOT form a cavity below ~7 m/s. This is consistent with the weak contact-angle imposition, which makes the sphere act more hydrophobic.
-- Known issues: a velocity chatter of about ±0.015 m/s at rest on a wall (explicit IBM–contact feedback); contacts across processors not detected;
+- Known issues: a velocity chatter of about ±0.015 m/s at rest on a wall (explicit IBM–contact feedback); contacts across processors not detected (fixed Dec 2026: referred particles in sphereContact); particles were not periodic across cyclic
+  patches (fixed Dec 2026: `periodic/periodicImages.H`, minimum-image distances in the IB, kernel and interface search, periodic ghost
+  images in sphereContact; tests in `cases/parallelBoundaryTests`);
   alpha overwriting inside particles is not exactly mass-conserving.
 - Next: (1) stronger and consistent contact-angle model (interface normal correction in the curvature next to the surface, plus
   extrapolation), checked at d/h = 20; (2) damp the IBM–contact chatter (implicit added-mass treatment); (3) water entry at 2 and 8 m/s
   for theta = 20 and 120 deg against Duez and Aristoff & Bush; (4) parallel runs.
+
+## Parallel and periodic boundaries (audit, 16 Dec 2026)
+
+Rule: every operation that reads a neighbour (face, point or cell stencil) must give the same answer on an internal
+face, a processor face, a cyclic face and a processorCyclic face. Tools used:
+
+| Need | Tool |
+|---|---|
+| Face-neighbour cell value on a coupled face | `patchNeighbourField()`; cell flags via `syncTools::swapBoundaryCellList` |
+| Point-neighbour stencil (curvature fit, smoothing, K copy) | `zoneDistribute` + periodic shift of the neighbour centres (`periodicImages::minImage`) |
+| Point sums | `syncTools::syncPointList(..., plusEqOp)` |
+| Samples owned by another processor (IB probes, surface-force samples) | gather, interpolate on the owner, reduce |
+| Wall geometry near a processor face | wall faces of all processors in one octree |
+
+Eulerian operations made boundary-safe in this audit: slip-cell growth, alpha extrapolation into particles (Fujita and
+default sweeps), liquid-volume correction gradients, direct-forcing reconstruction probes, probe surface force,
+phiIB reference cell, paraboloid curvature (wall mirror, periodic images, in-particle K copy, coupled Kf), interface
+normal correction, capillary-potential smoothing and extension layers, advective and hybrid face fractions, solid
+face transport, unresolved interface search.
+
+OpenFOAM v2606 issues found and worked around:
+- `plicRDF` / `reconstructedDistanceFunction` shift only neighbours across `cyclicPolyPatch`, not across
+  `processorCyclic` (a periodic plane split between processors). Our copy `plicRDFperiodic` uses the minimum image
+  instead; the solver stops if `plicRDF` is used with processorCyclic patches.
+- `decomposePar` writes owner-side cell values into processorCyclic patch values (neighbour values on processor
+  patches). The solver used them until the first evaluation, giving a 6% error in grad p_rgh next to the plane on the
+  first step. `refreshCoupledPatches.H` evaluates the coupled patches of every volume field after start-up.
+
+Not a boundary issue but found on the way: a restart changes resolved results slightly, because some coupling state
+(momentum integrals, reference liquid volume, previous forcing) is not written.

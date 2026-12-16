@@ -5,7 +5,13 @@
     MRF.correctBoundaryVelocity(U);
 
     const volScalarField& alphac = coupling.alphac();
-    const volScalarField alphacRho("alphacRho", alphac*rho);
+    // Old-time value of alphac*rho: Euler ddt uses alphacRho.oldTime(), and
+    // a freshly built field would return its current value there, i.e. the
+    // new density times the old velocity. At a moving interface that is a
+    // momentum source (rho^{n+1} - rho^n) U^n/dt which, with a density ratio
+    // of 1000, accelerates the gas without bound (bubble columns diverged).
+    volScalarField alphacRho("alphacRho", alphac*rho);
+    alphacRho.oldTime() = alphac.oldTime()*rho.oldTime();
     const surfaceScalarField alphaRhoPhic("alphaRhoPhic", alphacf*rhoPhi);
 
     fvVectorMatrix UEqn

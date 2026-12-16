@@ -36,6 +36,9 @@ Description
 #include "fvCFD.H"
 #include "vector2D.H"
 #include "basicKinematicCollidingCloud.H"
+#include "periodicImages.H"
+#include "indexedOctree.H"
+#include "treeDataPoint.H"
 
 namespace Foam
 {
@@ -193,6 +196,12 @@ private:
     mutable autoPtr<surfaceScalarField> KfPtr_;
     mutable label KfTimeIndex_;
 
+    //- Wall faces of the whole mesh (centres, unit normals) and a search
+    //  tree on their centres, for the curvature wall mirror (built once)
+    mutable pointField wallFc_;
+    mutable vectorField wallFn_;
+    mutable autoPtr<indexedOctree<treeDataPoint>> wallTree_;
+
     //- Cell curvature (written for post-processing)
     mutable volScalarField Kc_;
 
@@ -273,6 +282,9 @@ private:
     scalarField cellRadius_;
     List<boundBox> cellBb_;
 
+    //- Periodic images (translational cyclics); identity without cyclics
+    periodicImages periodic_;
+
     //- All particles (gathered on every processor)
     List<particleInfo> particles_;
 
@@ -280,6 +292,38 @@ private:
 
         //- Enable the unresolved / blended regime
         bool unresolved_;
+
+        //- Optional per-particle densities, indexed by the parcel origId
+        //  (manualInjection order); overrides constantProperties rho0 so
+        //  one cloud can hold particles of different materials
+        scalarList particleRho_;
+
+        //- Implicit added mass for unresolved particles: the particle
+        //  acceleration part of the added-mass force is moved to the left
+        //  side, (m + m_a) dv/dt = F + m_a Du/Dt. Needed for particles
+        //  lighter than ~Cm times the fluid density (explicit lagging of
+        //  dv/dt is unstable there)
+        bool implicitAddedMass_;
+
+        //- Added mass m_a per particle (index k), for the implicit form
+        scalarList addedMass_;
+
+        //- Spread the reaction of the sub-cell capillary force with
+        //  density-weighted kernel weights (to the liquid side)
+        bool capMassWeighted_;
+
+        //- Pressure gradient seen by unresolved particles: point | kernel
+        word pGradSample_;
+
+        //- Unresolved particles see the physical pressure gradient
+        //  grad(p) - f_st: with the potential surface force p is the
+        //  physical pressure minus alpha*mu, and with CSF grad(p) carries
+        //  the smeared Laplace jump; neither acts on a particle in bulk
+        //  liquid (the sub-cell capillary model handles cut particles)
+        bool physicalGradP_;
+
+        //- Last surface-tension face force (per unit area)
+        mutable autoPtr<surfaceScalarField> lastSTF_;
 
         //- Regime limits in d/h: resolved weight 0 below, 1 above
         scalar dhUnresolved_;
