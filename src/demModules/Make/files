@@ -1,0 +1,7 @@
+particles/resolvedCoupling/resolvedCoupling.C
+particles/resolvedCoupling/unresolvedCoupling.C
+particles/sphereContact/makeSphereContact.C
+interface/plicRDFperiodic/reconstructedDistanceFunctionPeriodic.C
+interface/plicRDFperiodic/plicRDFperiodic.C
+
+LIB = $(FOAM_USER_LIBBIN)/libdemModules

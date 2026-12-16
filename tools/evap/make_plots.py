@@ -4,7 +4,7 @@ import sys, os, json, numpy as np
 import matplotlib; matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from foamio import field, times
+from foamio import logfile, field, times
 RUNS = sys.argv[1]; OUT = sys.argv[2]
 os.makedirs(OUT, exist_ok=True)
 C1, C2, C3 = '#257de0', '#f47230', '#00b894'   # validated categorical slots 1-3
@@ -179,7 +179,7 @@ print('done2')
 # ---- P1. serial vs parallel (processor boundary through the drop; periodic film)
 import re
 def logser(c):
-    f = run(c) + '/log.evapInterFoam'
+    f = logfile(run(c))
     if not os.path.exists(f): return None
     txt = open(f).read()
     t = np.array([float(x) for x in re.findall(r'^Time = (\S+)', txt, re.M)])

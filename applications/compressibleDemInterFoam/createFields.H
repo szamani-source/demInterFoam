@@ -108,4 +108,39 @@ compressibleInterPhaseTransportModel turbulence
 
 #include "createMRF.H"
 #include "createFvOptions.H"
+// Interface treatment and particles: libdemModules (shared with demInterFoam)
+{
+    const word recon
+    (
+        mesh.solverDict(alpha1.name()).getOrDefault<word>
+        (
+            "reconstructionScheme", "isoAlpha"
+        )
+    );
+    bool hasProcCyc = false;
+    for (const polyPatch& pp : mesh.boundaryMesh())
+    {
+        if (isA<processorCyclicPolyPatch>(pp)) hasProcCyc = true;
+    }
+    Pstream::reduceOr(hasProcCyc);
+    if (recon == "plicRDF" && hasProcCyc)
+    {
+        FatalErrorInFunction
+            << "reconstructionScheme plicRDF with a periodic (cyclic) plane"
+            << " split between processors (processorCyclic) gives wrong"
+            << " interfaces at that plane in OpenFOAM v2606. Use"
+            << " reconstructionScheme plicRDFperiodic, or keep the cyclic"
+            << " patches on one processor (preservePatches)." << exit(FatalError);
+    }
+}
+volScalarField mu
+(
+    IOobject("mu", runTime.timeName(), mesh, IOobject::NO_READ, IOobject::NO_WRITE),
+    mixture.mu()
+);
+Info<< "Constructing kinematicCloud" << endl;
+basicKinematicCollidingCloud kinematicCloud("kinematicCloud", rho, U, mu, g);
+resolvedCoupling coupling(mesh, kinematicCloud, rho, g);
+coupling.setAdvectionFluxes(advector.alphaPhi(), phi);
+
 #include "createEvap.H"

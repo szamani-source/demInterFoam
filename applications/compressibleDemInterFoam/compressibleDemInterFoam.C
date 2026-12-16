@@ -63,7 +63,10 @@ Description
 #include "rhoReactionThermo.H"
 #include "basicSpecieMixture.H"
 #include "waterProperties.H"
-#include "capillaryForce.H"
+#include "basicKinematicCollidingCloud.H"
+#include "resolvedCoupling.H"
+#include "cyclicPolyPatch.H"
+#include "processorCyclicPolyPatch.H"
 
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //

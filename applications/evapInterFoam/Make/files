@@ -1,5 +1,0 @@
-plicRDFperiodic/reconstructedDistanceFunctionPeriodic.C
-plicRDFperiodic/plicRDFperiodic.C
-evapInterFoam.C
-
-EXE = $(FOAM_USER_APPBIN)/evapInterFoam

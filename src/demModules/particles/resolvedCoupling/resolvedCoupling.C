@@ -24,6 +24,8 @@
 #include "SquareMatrix.H"
 #include "zoneDistribute.H"
 #include "wallPolyPatch.H"
+#include "symmetryPlanePolyPatch.H"
+#include "symmetryPolyPatch.H"
 #include "cyclicPolyPatch.H"
 #include "processorPolyPatch.H"
 #include "processorCyclicPolyPatch.H"
@@ -32,6 +34,42 @@
 #include "treeDataPoint.H"
 
 // * * * * * * * * * * * * * * * * Constructor * * * * * * * * * * * * * * * //
+
+Foam::scalar Foam::resolvedCoupling::readSigma
+(
+    const fvMesh& mesh,
+    const dictionary& dict
+)
+{
+    // Surface tension coefficient: resolvedCouplingProperties (sigma), else
+    // transportProperties (incompressible solver), else
+    // thermophysicalProperties (compressible solver)
+    if (dict.found("sigma"))
+    {
+        return dict.get<scalar>("sigma");
+    }
+    for (const word name : {"transportProperties", "thermophysicalProperties"})
+    {
+        IOobject io
+        (
+            name, mesh.time().constant(), mesh,
+            IOobject::MUST_READ, IOobject::NO_WRITE, IOobject::NO_REGISTER
+        );
+        if (io.typeHeaderOk<IOdictionary>(true))
+        {
+            const IOdictionary d(io);
+            if (d.found("sigma") && !d.isDict("sigma"))
+            {
+                return d.get<scalar>("sigma");
+            }
+        }
+    }
+    FatalErrorInFunction
+        << "sigma not found in resolvedCouplingProperties, transportProperties"
+        << " or thermophysicalProperties" << exit(FatalError);
+    return 0;
+}
+
 
 Foam::resolvedCoupling::resolvedCoupling
 (
@@ -103,21 +141,7 @@ Foam::resolvedCoupling::resolvedCoupling
         dimensionedVector(dimVelocity, Zero),
         fvPatchFieldBase::zeroGradientType()
     ),
-    sigma_
-    (
-        IOdictionary
-        (
-            IOobject
-            (
-                "transportProperties",
-                mesh.time().constant(),
-                mesh,
-                IOobject::MUST_READ,
-                IOobject::NO_WRITE,
-                IOobject::NO_REGISTER
-            )
-        ).get<scalar>("sigma")
-    ),
+    sigma_(readSigma(mesh, dict_)),
     correctNormal_(dict_.getOrDefault<bool>("correctNormal", true)),
     bandWidth_(dict_.getOrDefault<scalar>("bandWidth", 1.5)),
     surfaceFacesOnly_(dict_.getOrDefault<bool>("surfaceFacesOnly", false)),
@@ -293,6 +317,7 @@ Foam::resolvedCoupling::resolvedCoupling
     pCell_(),
     paraboloidAlphaTol_(dict_.getOrDefault<scalar>("paraboloidAlphaTol", 0.05)),
     wallMirror_(dict_.getOrDefault<bool>("wallMirror", true)),
+    mirrorSymmetry_(dict_.getOrDefault<bool>("mirrorSymmetryPlanes", true)),
     retraction_
     (
         dict_.getOrDefault<scalar>
@@ -2047,7 +2072,12 @@ void Foam::resolvedCoupling::paraboloidCurvature
         DynamicList<vector> fnL;
         for (const polyPatch& pp : mesh_.boundaryMesh())
         {
-            if (!isA<wallPolyPatch>(pp)) continue;
+            // Walls (90 degree mirror) and, with mirrorSymmetryPlanes, symmetry
+            // planes (exact mirror; used by the compressible solver's
+            // quarter/octant drop cases)
+            const bool isSym =
+                isA<symmetryPlanePolyPatch>(pp) || isA<symmetryPolyPatch>(pp);
+            if (!isA<wallPolyPatch>(pp) && !(isSym && mirrorSymmetry_)) continue;
             forAll(pp, i)
             {
                 fcL.append(pp.faceCentres()[i]);

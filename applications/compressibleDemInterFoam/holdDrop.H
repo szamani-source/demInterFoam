@@ -45,6 +45,15 @@ if (holdDropActive)
                 << " Vframe = " << holdVf << " Vdrop = " << holdVf + ud
                 << " Urel = " << holdUair - holdVf - ud
                 << " liquidMass = " << M << endl;
+            // diagnostic: net capillary force on the whole domain per liquid
+            // mass (zero for an exactly momentum-conserving surface force)
+            const vector Fst =
+                gSum
+                (
+                    fvc::reconstruct(surfaceTensionForce()*mesh.magSf())
+                    ().primitiveField()*V
+                );
+            Info<< "dropFrame: capillaryNetAccel = " << Fst/M << endl;
         }
         else
         {

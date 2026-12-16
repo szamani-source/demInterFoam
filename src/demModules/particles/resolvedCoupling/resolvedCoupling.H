@@ -348,6 +348,7 @@ private:
 
         //- Mirror fit points through walls (90 deg wall contact angle)
         bool wallMirror_;
+    bool mirrorSymmetry_;
 
         //- Retraction of the solid-fraction sphere, in cells
         scalar retraction_;
@@ -646,6 +647,17 @@ public:
 
         //- Largest time step allowed by the particle Courant number
         scalar maxDeltaT() const;
+
+        //- Surface tension coefficient
+        scalar sigma() const { return sigma_; }
+
+        //- Capillary potential mu = sigma K (surfaceForce potential; zero
+        //  otherwise). Physical pressure = p_rgh + rho gh + alpha mu.
+        const volScalarField& capillaryPotential() const { return muCap_; }
+
+        //- sigma from resolvedCouplingProperties, transportProperties or
+        //  thermophysicalProperties
+        static scalar readSigma(const fvMesh& mesh, const dictionary& dict);
 
         const volScalarField& lambda() const
         {

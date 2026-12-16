@@ -4,10 +4,12 @@ evaporation rate vs quasi-steady theory
     mdot = 4 pi rho D ln(1+B) / (1/R - 1/Rinf),  B = (Ys - Yinf)/(1 - Ys)
 and d2 slope K = 8 rho D ln(1+B)/rho_l (Rinf -> inf)."""
 import sys, os, re, json, numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from foamio import logfile
 
 def load(case):
     P = json.load(open(os.path.join(case, 'params.json')))
-    txt = open(os.path.join(case, 'log.evapInterFoam')).read()
+    txt = open(logfile(case)).read()
     t = np.array([float(x) for x in re.findall(r'^Time = (\S+)', txt, re.M)])
     ev = np.array(re.findall(r'^Evaporation: mDot = (\S+) kg/s  liquid volume = (\S+)  liquid mass = (\S+)  vapour mass = (\S+)', txt, re.M), float)
     n = min(len(t), len(ev))

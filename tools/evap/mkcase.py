@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Case generator for evapInterFoam verification cases.
+"""Case generator for compressibleDemInterFoam verification cases.
 
 geometry:
   slab1D  - 1D column along x, liquid for x < xi, gas above; walls at x0,
@@ -8,7 +8,7 @@ geometry:
             radius R at the origin, far-field open boundary at radius Rinf
             (quarter of an annulus in x-y, symmetry plane at y=0).
 """
-import argparse, json, os, math, textwrap
+import argparse, json, os, math, shutil, textwrap
 
 HDR = """FoamFile
 {{
@@ -56,7 +56,7 @@ def main():
         # control
         endTime=0.1, dt=1e-4, writeInterval=0.01, maxCo=0.2, adjust=False,
         g=0.0, evap={}, nCorr=2, nOuter=1, YoutletFixed=False, ToutletFixed=False,
-        gasMix=False, Uinf=0.0, Lu=5e-4, Ld=1e-3, Ls=5e-4, nUp=14, nDown=20, nSide=14, hold={}, nyz=4, Lb=1e-4, nb=32, xd=0.0, recon='plicRDF', nProcs=1, decomp='simple (2 1 1)', preserveCyclic=False, WV=18.015, cpV=1880.0, muV=1.15e-5, kV=0.022,
+        gasMix=False, Uinf=0.0, Lu=5e-4, Ld=1e-3, Ls=5e-4, nUp=14, nDown=20, nSide=14, hold={}, interface={}, nyz=4, Lb=1e-4, nb=32, xd=0.0, recon='plicRDF', nProcs=1, decomp='simple (2 1 1)', preserveCyclic=False, WV=18.015, cpV=1880.0, muV=1.15e-5, kV=0.022,
     )
     P.update(json.loads(args.json))
     d = args.dir
@@ -262,6 +262,25 @@ def main():
     ev = dict(evaporation='false', latentHeat='false', solveEnergy='true',
               pressureWork='true', energyForm='conservative', kappaInterpolation='harmonic')
     ev.update(P['evap'])
+    # Interface treatment = demInterFoam's resolvedCoupling module.  Defaults
+    # are demInterFoam's validated free-drop setup (paraboloid curvature,
+    # potential force, PLIC face fraction).  Old cases put these keys in
+    # evaporationProperties; move them across.
+    IKEYS = ('curvature', 'surfaceForce', 'nMuSmooth', 'faceFraction',
+             'shiftFaceFraction', 'nMuLayers', 'wallMirror', 'mirrorSymmetryPlanes')
+    itf = dict(curvature='paraboloid', surfaceForce='potential',
+               faceFraction='geometric', nMuSmooth=0,
+               contactLineForce='false', correctNormal='false')
+    for k in IKEYS:
+        if k in ev:
+            itf[k] = ev.pop(k)
+    itf.update(P['interface'])
+    w(f'{d}/constant/resolvedCouplingProperties', 'dictionary', 'resolvedCouplingProperties',
+      ''.join(f"{k} {v};\n" for k, v in itf.items()))
+    # empty particle cloud (particles module present but no parcels)
+    tdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates')
+    for fn in ('kinematicCloudProperties', 'kinematicCloudPositions'):
+        shutil.copy(os.path.join(tdir, fn), os.path.join(d, 'constant', fn))
     w(f'{d}/constant/evaporationProperties', 'dictionary', 'evaporationProperties',
       ''.join(f"{k} {v};\n" for k, v in ev.items())
       + ('holdDrop { ' + ' '.join(f"{k} {v};" for k, v in P['hold'].items()) + ' }\n' if P['hold'] else ''))
@@ -278,7 +297,7 @@ def main():
               sphereToCell {{ origin (0 0 0); radius {P['R']*1.2 if args.geom == 'stream3D' else 0}; fieldValues ( volVectorFieldValue U (0 0 0) ); }} );
     """)
     w(f'{d}/system/controlDict', 'dictionary', 'controlDict', f"""
-    application evapInterFoam;
+    application compressibleDemInterFoam;
     startFrom startTime; startTime 0; stopAt endTime; endTime {P['endTime']};
     deltaT {P['dt']}; writeControl adjustable; writeInterval {P['writeInterval']};
     purgeWrite 0; writeFormat ascii; writePrecision 10; timeFormat general; timePrecision 8;
@@ -359,11 +378,11 @@ def main():
                 + wrapAlpha +
                 "python3 /home/user/deminterfoam/tools/evap/initT.py .\n"
                 + ("rm -f 0/C 0/Cx 0/Cy 0/Cz\n" if args.geom == 'pbox3D' and not P['decomp'].startswith('manual') else "")
-                + ("/root/dem/of.sh \"cd /dem/runs/$(basename $PWD) && evapInterFoam > log.evapInterFoam 2>&1\"\n"
+                + ("/root/dem/of.sh \"cd /dem/runs/$(basename $PWD) && compressibleDemInterFoam > log.compressibleDemInterFoam 2>&1\"\n"
                    if P['nProcs'] == 1 else
                    ("python3 /home/user/deminterfoam/tools/evap/manualDecomp.py .\n" if P['decomp'].startswith('manual') else "")
                    + "/root/dem/of.sh \"cd /dem/runs/$(basename $PWD) && decomposePar -force > log.decomposePar 2>&1 && "
-                     f"mpirun -np {P['nProcs']} evapInterFoam -parallel > log.evapInterFoam 2>&1 && "
+                     f"mpirun -np {P['nProcs']} compressibleDemInterFoam -parallel > log.compressibleDemInterFoam 2>&1 && "
                      "reconstructPar > log.reconstructPar 2>&1\"\n"))
     os.chmod(f'{d}/Allrun', 0o755)
 

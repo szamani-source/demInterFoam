@@ -30,3 +30,14 @@ def times(case):
         except ValueError:
             pass
     return [d for _, d in sorted(ts)]
+
+
+def logfile(case):
+    """Solver log of a case: log.compressibleDemInterFoam (current) or
+    log.evapInterFoam (runs made before the solver was renamed)."""
+    import os
+    for name in ('log.compressibleDemInterFoam', 'log.evapInterFoam'):
+        f = os.path.join(case, name)
+        if os.path.exists(f):
+            return f
+    return os.path.join(case, 'log.compressibleDemInterFoam')

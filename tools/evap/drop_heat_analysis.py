@@ -4,14 +4,15 @@ evapInterFoam (3D octant) vs 1D spherical Lagrangian reference."""
 import sys, os, json, re, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ref1d import solve
+from foamio import logfile
 
 def foam_series(case):
     P = json.load(open(os.path.join(case, 'params.json')))
-    log = open(os.path.join(case, 'log.evapInterFoam')).read()
+    log = open(logfile(case)).read()
     return P
 
 def mean_T(case, t, P):
-    from foamio import field
+    from foamio import logfile, field
     import subprocess
     V = np.load(os.path.join(case, 'V.npy'))
     a = field(case, t, 'alpha.water', len(V)); T = field(case, t, 'T', len(V))

@@ -5,10 +5,12 @@ standard spray correlations (Ranz-Marshall, Clift/Abramzon-Sirignano,
 Schiller-Naumann)."""
 import sys, os, re, json, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from foamio import logfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from wetbulb import Ysat, Lh
 
 def load(case):
-    txt = open(os.path.join(case, 'log.evapInterFoam')).read()
+    txt = open(logfile(case)).read()
     t = np.array([float(x) for x in re.findall(r'^Time = (\S+)', txt, re.M)])
     ev = np.array(re.findall(r'^Evaporation: mDot = (\S+) kg/s  liquid volume = (\S+)', txt, re.M), float)
     hd = np.array(re.findall(r'^holdDrop: x = (\S+) u = (\S+) g = (\S+) liquidMass = (\S+)', txt, re.M), float)
@@ -37,7 +39,7 @@ def correlations(P, Ts, R):
                 Sh_RM=Sh_RM, Sh_AS=Sh_AS, CD_SN=CD_SN, rho_inf=rho_inf)
 
 if __name__ == '__main__':
-    from foamio import field, times, read_field
+    from foamio import logfile, field, times, read_field
     res = {}
     for c in sys.argv[1:]:
         P = json.load(open(os.path.join(c, 'params.json')))

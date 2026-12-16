@@ -203,21 +203,9 @@ if (holdFrame && holdInlet < 0)
 
 // Capillary time-step limit (capillaryDeltaT.H)
 const scalar capillaryDtCoeff = evapProperties.getOrDefault<scalar>("capillaryDtCoeff", 1.0);
-scalar sigmaDt = evapProperties.getOrDefault<scalar>("sigmaDt", -1);
-if (sigmaDt < 0)
-{
-    sigmaDt = 0;
-    if (mixture.found("sigma") && !mixture.isDict("sigma"))
-    {
-        sigmaDt = mixture.get<scalar>("sigma");
-    }
-    else
-    {
-        Info<< "capillaryDeltaT: sigma is not a constant; set sigmaDt in "
-            << "evaporationProperties to enable the capillary time-step limit"
-            << endl;
-    }
-}
+// sigma of the interface module (resolvedCouplingProperties sigma, else
+// thermophysicalProperties sigma)
+const scalar sigmaDt = coupling.sigma();
 // Cell size: smallest distance between centres of neighbouring cells,
 // which also works on 1D/2D meshes with empty directions
 scalarField hCell(mesh.nCells(), GREAT);
@@ -243,22 +231,16 @@ scalarField hCell(mesh.nCells(), GREAT);
 Info<< "Capillary time-step limit: sigma = " << sigmaDt
     << ", coefficient " << capillaryDtCoeff << endl;
 
-// Surface tension (capillaryForce.H, ported from demInterFoam):
-// curvature paraboloid|stock, surfaceForce potential|csf
-evapCapillaryForce capillary(alpha1, evapProperties, sigmaDt);
-const bool ownSurfaceTension =
-    (capillary.curvature() == "paraboloid" && sigmaDt > 0);
+// Surface tension: the interface module of libdemModules (demInterFoam's
+// resolvedCoupling: curvature, surfaceForce, faceFraction, ... set in
+// constant/resolvedCouplingProperties exactly as for demInterFoam)
 auto surfaceTensionForce = [&]() -> tmp<surfaceScalarField>
 {
-    if (!ownSurfaceTension)
-    {
-        return mixture.surfaceTensionForce();
-    }
-    return capillary.force();
+    return coupling.surfaceTensionForce(alpha1);
 };
-// alpha*mu, the part of the physical pressure carried outside p_rgh by the
-// potential form (zero otherwise)
+// alpha*mu: the part of the physical pressure carried outside p_rgh by the
+// potential form (muCap is zero for the other force forms)
 auto alphaMu = [&]() -> tmp<volScalarField>
 {
-    return capillary.alphaMu();
+    return alpha1*coupling.capillaryPotential();
 };

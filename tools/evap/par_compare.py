@@ -3,10 +3,10 @@
 largest field differences (T, Yv, alpha, U) at the last common write time."""
 import sys, os, re, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from foamio import field, times
+from foamio import logfile, field, times
 
 def series(c):
-    txt = open(os.path.join(c, 'log.evapInterFoam')).read()
+    txt = open(logfile(c)).read()
     t = np.array([float(x) for x in re.findall(r'^Time = (\S+)', txt, re.M)])
     m = np.array(re.findall(r'^Evaporation: mDot = (\S+) kg/s  liquid volume = (\S+)', txt, re.M), float)
     n = min(len(t), len(m)); return t[:n], m[:n]

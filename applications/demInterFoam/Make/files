@@ -1,8 +1,3 @@
-resolvedCoupling/resolvedCoupling.C
-resolvedCoupling/unresolvedCoupling.C
-sphereContact/makeSphereContact.C
-plicRDFperiodic/reconstructedDistanceFunctionPeriodic.C
-plicRDFperiodic/plicRDFperiodic.C
 demInterFoam.C
 
 EXE = $(FOAM_USER_APPBIN)/demInterFoam

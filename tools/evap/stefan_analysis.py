@@ -3,10 +3,12 @@
 compare the evaporation rate with m'' = rho D / L ln((1-Yinf)/(1-Ys)), with L
 the current gas-column length, and check the liquid mass balance."""
 import sys, os, re, json, numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from foamio import logfile
 
 def series(case):
     P = json.load(open(os.path.join(case, 'params.json')))
-    txt = open(os.path.join(case, 'log.evapInterFoam')).read()
+    txt = open(logfile(case)).read()
     t = [float(x) for x in re.findall(r'^Time = (\S+)', txt, re.M)]
     ev = re.findall(r'^Evaporation: mDot = (\S+) kg/s  liquid volume = (\S+)  liquid mass = (\S+)  vapour mass = (\S+)', txt, re.M)
     ev = np.array(ev, float)[:len(t)]

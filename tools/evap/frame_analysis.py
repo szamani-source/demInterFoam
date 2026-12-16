@@ -3,10 +3,12 @@
 (holdDrop mode frame). Compares the drop lab velocity with the point-particle
 ODE using Schiller-Naumann drag: dV/dt = 3/4 rho_g/rho_l CD/d |Ur| Ur."""
 import sys, os, re, json, numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from foamio import logfile
 from scipy.integrate import solve_ivp
 c = sys.argv[1]
 P = json.load(open(os.path.join(c, 'params.json')))
-txt = open(os.path.join(c, 'log.evapInterFoam')).read()
+txt = open(logfile(c)).read()
 t = np.array([float(x) for x in re.findall(r'^Time = (\S+)', txt, re.M)])
 rows = np.array(re.findall(r'^dropFrame: x = (\S+) u = (\S+) af = (\S+) Vframe = (\S+) Vdrop = (\S+) Urel = (\S+) liquidMass = (\S+)', txt, re.M), float)
 n = min(len(t), len(rows)); t = t[:n]; rows = rows[:n]
