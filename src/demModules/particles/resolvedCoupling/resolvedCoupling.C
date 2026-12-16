@@ -413,6 +413,8 @@ Foam::resolvedCoupling::resolvedCoupling
         Info<< "resolvedCoupling: implicit added mass (unresolved)" << endl;
     }
     implicitDrag_ = dict_.getOrDefault<bool>("implicitDrag", false);
+    kernelPhaseWeighting_ =
+        dict_.getOrDefault<bool>("kernelPhaseWeighting", false);
     kernelSkin_ = dict_.getOrDefault<scalar>("kernelSkin", 0);
     coarseGrainRatio_ = dict_.getOrDefault<scalar>("coarseGrainRatio", 1);
     packingStress_ = dict_.getOrDefault<bool>("packingStress", false);

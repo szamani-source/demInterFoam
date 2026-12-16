@@ -275,6 +275,36 @@ void Foam::resolvedCoupling::updateFluidFraction
     kWeights_.setSize(np);
     scalarList sumW(np, Zero);
     const bool diffusionKernel = (kernelMethod_ == "diffusion");
+
+    // Phase of each particle for kernelPhaseWeighting: liquid fraction of
+    // the cell holding the particle (owning processor), shared with all
+    const scalarField* alphaW =
+        (kernelPhaseWeighting_ && !diffusionKernel)
+      ? &mesh_.lookupObject<volScalarField>("alpha.water").primitiveField()
+      : nullptr;
+    scalarList alphaP(np, Zero);
+    List<scalarField> wPhase;
+    scalarList sumWphase;
+    if (alphaW)
+    {
+        scalarList found(np, Zero);
+        forAll(particles_, k)
+        {
+            if (pCell_[k] >= 0 && pCell_[k] < mesh_.nCells())
+            {
+                alphaP[k] = (*alphaW)[pCell_[k]];
+                found[k] = 1;
+            }
+        }
+        Pstream::listReduce(alphaP, sumOp<scalar>());
+        Pstream::listReduce(found, sumOp<scalar>());
+        forAll(alphaP, k)
+        {
+            alphaP[k] /= max(found[k], 1.0);
+        }
+        wPhase.setSize(np);
+        sumWphase.setSize(np, Zero);
+    }
     forAll(particles_, k)
     {
         if (diffusionKernel)
@@ -359,8 +389,36 @@ void Foam::resolvedCoupling::updateFluidFraction
                 (r2 < sqr(rCut)) ? V[ci]*Foam::exp(-0.5*r2/sqr(b)) : 0;
             sumW[k] += kWeights_[k][i];
         }
+        if (alphaW)
+        {
+            const bool liquid = (alphaP[k] >= 0.5);
+            wPhase[k].setSize(kCells_[k].size());
+            forAll(kCells_[k], i)
+            {
+                const scalar a = (*alphaW)[kCells_[k][i]];
+                wPhase[k][i] = kWeights_[k][i]*(liquid ? a : 1 - a);
+                sumWphase[k] += wPhase[k][i];
+            }
+        }
     }
     Pstream::listReduce(sumW, sumOp<scalar>());
+    if (alphaW)
+    {
+        // Use the phase weights unless the particle's phase holds almost
+        // none of the kernel (particle in a thin interface cell)
+        Pstream::listReduce(sumWphase, sumOp<scalar>());
+        forAll(particles_, k)
+        {
+            if (sumWphase[k] > 1e-3*sumW[k] && wPhase[k].size())
+            {
+                kWeights_[k] = wPhase[k];
+            }
+            if (sumWphase[k] > 1e-3*sumW[k])
+            {
+                sumW[k] = sumWphase[k];
+            }
+        }
+    }
     forAll(particles_, k)
     {
         if (sumW[k] > VSMALL)

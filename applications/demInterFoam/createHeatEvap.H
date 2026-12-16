@@ -28,11 +28,14 @@ if (evapActive && !solveEnergy && heatEvapProperties.getOrDefault<bool>("latentH
         << "latentHeat needs solveEnergy true (or set latentHeat false for"
         << " an isothermal run)" << exit(FatalIOError);
 }
+// With point (unresolved) particles the energy and vapour equations are
+// written for the fluid volume (fluid fraction alphac, as the momentum and
+// continuity equations); the particles exchange no heat (their heat
+// capacity and conduction are neglected: thermal equilibrium with the fluid)
 if ((solveEnergy || evapActive) && coupling.unresolvedEnabled())
 {
-    FatalIOErrorInFunction(heatEvapProperties)
-        << "heat transfer/evaporation not yet available with unresolved"
-        << " particles" << exit(FatalIOError);
+    Info<< "Heat transfer/evaporation with point particles: fluid-fraction"
+        << " form, particles thermally passive" << endl;
 }
 
 const dimensionedScalar cp1Heat

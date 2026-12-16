@@ -18,6 +18,44 @@
         // which is exactly zero where alphac is uniform (fvc::div(phi) there
         // is only pressure-solver residual and seeds spurious currents)
         const volScalarField& alphac = coupling.alphac();
+        if (evapActive)
+        {
+            // With phase change the continuity equation gains divPC:
+            // div(phi) = (divPC - d(alphac)/dt - U.grad(alphac))/alphac;
+            // the sharp sink (per cell volume) acts on the fluid volume
+            const volScalarField::Internal& sink =
+                phaseChangePtr().alphaSink;
+            volScalarField::Internal SpE
+            (
+                "alphaSp", 0*sink/dimensionedScalar(dimless, 1)
+            );
+            volScalarField::Internal SuE
+            (
+                "alphaSu",
+                (
+                    alpha1
+                   *(
+                        phaseChangePtr().divPC
+                      - fvc::ddt(alphac)() - (U & fvc::grad(alphac))()
+                    )/alphac()
+                )
+            );
+            forAll(sink, celli)
+            {
+                const scalar sc = sink[celli]/Foam::max(alphac[celli], 1e-3);
+                if (sc > 0)
+                {
+                    SpE[celli] -= sc/Foam::max(alpha1[celli], 1e-4);
+                }
+                else
+                {
+                    SuE[celli] -= sc;
+                }
+            }
+            advector.advect(SpE, SuE);
+        }
+        else
+        {
         const volScalarField::Internal Su
         (
             "alphaSu",
@@ -26,6 +64,7 @@
             )()
         );
         advector.advect(Sp, Su);
+        }
     }
     else if (evapActive)
     {

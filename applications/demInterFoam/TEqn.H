@@ -11,11 +11,19 @@ if (solveEnergy)
     rhoCp = alpha1*rho1*cp1Heat + alpha2*rho2*cp2Heat;
 
     const surfaceScalarField& alphaPhi1 = advector.alphaPhi();
-    const surfaceScalarField rhoCpPhi
+    surfaceScalarField rhoCpPhi
     (
         "rhoCpPhi",
         alphaPhi1*(rho1*cp1Heat) + (phi - alphaPhi1)*(rho2*cp2Heat)
     );
+    const bool epsForm = coupling.unresolvedEnabled();
+    if (epsForm)
+    {
+        // Fluid-fraction form: per unit cell volume, only the fluid
+        // stores, carries and conducts heat
+        rhoCp *= coupling.alphac();
+        rhoCpPhi *= alphacf;
+    }
     const volScalarField::Internal contErrCp
     (
         (fvc::ddt(rhoCp) + fvc::div(rhoCpPhi))()
@@ -27,13 +35,17 @@ if (solveEnergy)
       ? 1.0/(alpha1/k1Heat + alpha2/k2Heat)
       : alpha1*k1Heat + alpha2*k2Heat
     );
-    const surfaceScalarField kappaf
+    surfaceScalarField kappaf
     (
         "kappaf",
         kappaInterp == "harmonic"
       ? 1.0/fvc::interpolate(1.0/kappaMix)
       : fvc::interpolate(kappaMix)
     );
+    if (epsForm)
+    {
+        kappaf *= alphacf;
+    }
 
     fvScalarMatrix TEqn
     (

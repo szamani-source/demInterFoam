@@ -41,6 +41,12 @@
          ==
             fvc::ddt(alphac) + fvc::div(alphacf*phiHbyA)
         );
+        if (evapActive)
+        {
+            // Phase-change dilatation (per cell volume):
+            // d(alphac)/dt + div(alphac phi) = divPC
+            p_rghEqn += phaseChangePtr().divPC;
+        }
 
         p_rghEqn.setReference(pRefCell, getRefCellValue(p_rgh, pRefCell));
 

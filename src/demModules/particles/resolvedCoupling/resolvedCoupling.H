@@ -317,6 +317,14 @@ private:
         //  Off by default (explicit kick, validated cases unchanged)
         bool implicitDrag_;
 
+        //- Kernel weights times the fraction of the particle's own phase
+        //  (alpha in the liquid, 1 - alpha in the gas), renormalised: a
+        //  kernel wider than the distance to the free surface would
+        //  otherwise sample the other phase's velocity and pressure (e.g.
+        //  Stefan outflow around an evaporating drop pulling particles out)
+        //  and deposit particle volume across the interface. Off by default
+        bool kernelPhaseWeighting_;
+
         //- Coarse graining: each parcel of diameter D represents l^3 real
         //  particles of diameter D/l (drag summed over them); volume, mass,
         //  buoyancy and contacts use the parcel. 1 = real particles (default)

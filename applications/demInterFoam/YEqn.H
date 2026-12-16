@@ -10,11 +10,18 @@ if (evapActive)
     interfaceEvaporation& pc = phaseChangePtr();
     alphaRho2 = alpha2*rho2;
 
-    const surfaceScalarField alphaRhoPhi2
+    surfaceScalarField alphaRhoPhi2
     (
         "alphaRhoPhi2",
         (phi - advector.alphaPhi())*rho2
     );
+    const bool epsFormY = coupling.unresolvedEnabled();
+    if (epsFormY)
+    {
+        // Fluid-fraction form (gas volume = alphac alpha2 per cell volume)
+        alphaRho2 *= coupling.alphac();
+        alphaRhoPhi2 *= alphacf;
+    }
     const volScalarField::Internal contErr2
     (
         (fvc::ddt(alphaRho2) + fvc::div(alphaRhoPhi2))()
@@ -29,10 +36,14 @@ if (evapActive)
         rhoD[celli] = rho2.value()*pc.evap.D(T[celli], pc.pAmbient);
     }
     rhoD.correctBoundaryConditions();
-    const surfaceScalarField rhoDf
+    surfaceScalarField rhoDf
     (
         "rhoDf", fvc::interpolate(rhoD)*(1 - pc.interfaceFace)
     );
+    if (epsFormY)
+    {
+        rhoDf *= alphacf;
+    }
 
     fvScalarMatrix YEqn
     (
