@@ -32,3 +32,35 @@ if __name__ == '__main__':
         Ts, Ys, BM = wetbulb(Tinf, 0.0, rhoD, 0.0263, 1007.0)
         K = 8*rhoD*np.log(1 + BM)/998
         print(f"Tinf={Tinf-273.15:.0f}C  Ts={Ts-273.15:.2f}C  Ys={Ys:.4f}  B_M={BM:.4f}  K={K:.3e} m2/s  life(50um)={2.5e-9/K:.3f}s")
+
+
+def wetbulb_mix(Tinf, Yinf, P, R, Rinf, D0=2.6e-5, T0=298.15, p=101325.0):
+    """Quasi-steady drop state with an air + vapour gas whose properties follow
+    the OpenFOAM multiComponentMixture rules (mass-weighted cp, mu, Pr;
+    W from 1/sum(Y/W)); rho*D = p W D0/(R T0) (nD = 1). Solves the radial
+    species and energy ODEs from R to Rinf for (Ts, mdot)."""
+    from scipy.integrate import solve_ivp
+    from scipy.optimize import fsolve
+    Ru = 8314.46
+    Wv, Wa = P['WV'], P['WG']
+    def props(Y):
+        W = 1/(Y/Wv + (1 - Y)/Wa)
+        cp = Y*P['cpV'] + (1 - Y)*P['cpG']
+        mu = Y*P['muV'] + (1 - Y)*P['muG']
+        Pr = Y*P['muV']*P['cpV']/P['kV'] + (1 - Y)*P['muG']*P['cpG']/P['kG']
+        return p*W*D0/(Ru*T0), cp, cp*mu/Pr
+    def rhs(r, s, m):
+        Y, T, q = s
+        rD, cp, k = props(min(max(Y, 0), 1))
+        A = 4*np.pi*r*r
+        return [m*(Y - 1)/(A*rD), q/(A*k), m*cp*q/(A*k)]
+    def res(x):
+        Ts, lm = x; m = np.exp(lm)
+        Ys = Ysat(Ts, p, Wv, Wa)
+        sol = solve_ivp(rhs, (R, Rinf), [Ys, Ts, m*Lh(Ts)], args=(m,), rtol=1e-10, atol=1e-14, method='LSODA')
+        Y, T, q = sol.y[:, -1]
+        return [Y - Yinf, (T - Tinf)/100]
+    Ts0, _, BM = wetbulb(Tinf, Yinf, props(0)[0], P['kG'], P['cpG'])
+    m0 = 4*np.pi*props(0)[0]*np.log(1 + BM)/(1/R - 1/Rinf)
+    Ts, lm = fsolve(res, [Ts0, np.log(m0)], xtol=1e-12)
+    return Ts, np.exp(lm)

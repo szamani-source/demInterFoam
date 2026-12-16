@@ -56,6 +56,7 @@ def main():
         # control
         endTime=0.1, dt=1e-4, writeInterval=0.01, maxCo=0.2, adjust=False,
         g=0.0, evap={}, nCorr=2, nOuter=1, YoutletFixed=False, ToutletFixed=False,
+        gasMix=False, Uinf=0.0, Lu=5e-4, Ld=1e-3, Ls=5e-4, nUp=14, nDown=20, nSide=14, hold={}, WV=18.015, cpV=1880.0, muV=1.15e-5, kV=0.022,
     )
     P.update(json.loads(args.json))
     d = args.dir
@@ -79,7 +80,41 @@ def main():
         alphaInit = f"""
         field alpha.water; type plane; origin ({P['xi']} 0 0); normal (-1 0 0);
         """
-        walls = ['wall']; outlets = ['outlet']; empties = ['sides']; wedges = []; syms = []
+        walls = ['wall']; outlets = ['outlet']; empties = ['sides']; wedges = []; syms = []; inlets = []
+    elif args.geom == 'stream3D':
+        # quarter domain around the drop in a uniform stream along +x;
+        # symmetry planes y=0 and z=0, slip (symmetry) lateral walls
+        R = P['R']; h = R/P['cpr']; nc = int(round(1.5*R/h)); xc = nc*h
+        Lu, Ld, Ls = P['Lu'], P['Ld'], P['Ls']
+        def grade(L, n):
+            r = 1.1
+            for _ in range(300):
+                r = (1 + (L - xc)/h*(r - 1))**(1.0/n)
+            return r**(n - 1)
+        nu_, nd_, ns_ = P['nUp'], P['nDown'], P['nSide']
+        gx = (f"(({(Lu-xc)/(Lu+Ld)} {nu_} {1/grade(Lu, nu_)}) ({2*xc/(Lu+Ld)} {2*nc} 1) "
+              f"({(Ld-xc)/(Lu+Ld)} {nd_} {grade(Ld, nd_)}))")
+        gs = f"(({xc/Ls} {nc} 1) ({1-xc/Ls} {ns_} {grade(Ls, ns_)}))"
+        w(f'{d}/system/blockMeshDict', 'dictionary', 'blockMeshDict', f"""
+        scale 1;
+        vertices ( ({-Lu} 0 0) ({Ld} 0 0) ({Ld} {Ls} 0) ({-Lu} {Ls} 0)
+                   ({-Lu} 0 {Ls}) ({Ld} 0 {Ls}) ({Ld} {Ls} {Ls}) ({-Lu} {Ls} {Ls}) );
+        blocks ( hex (0 1 2 3 4 5 6 7) ({nu_+2*nc+nd_} {nc+ns_} {nc+ns_}) simpleGrading ({gx} {gs} {gs}) );
+        boundary
+        (
+            inlet  {{ type patch; faces ((0 4 7 3)); }}
+            outlet {{ type patch; faces ((1 2 6 5)); }}
+            symY   {{ type symmetryPlane; faces ((0 1 5 4)); }}
+            symZ   {{ type symmetryPlane; faces ((0 3 2 1)); }}
+            sideY  {{ type symmetryPlane; faces ((3 7 6 2)); }}
+            sideZ  {{ type symmetryPlane; faces ((4 5 6 7)); }}
+        );
+        """)
+        alphaInit = f"""
+        field alpha.water; type sphere; origin (0 0 0); radius {R}; scale 1;
+        """
+        walls = []; outlets = ['outlet']; empties = []; wedges = []; inlets = ['inlet']
+        syms = ['symY', 'symZ', 'sideY', 'sideZ']
     else:
         # 3D octant: symmetry planes x=0, y=0, z=0; uniform cells of size
         # R/cpr out to 1.5 R (core), then geometric grading to L
@@ -108,11 +143,12 @@ def main():
         field alpha.water; type sphere; origin (0 0 0); radius {R}; scale 1;
         """
         walls = []; outlets = ['outlet']; empties = []; wedges = []
-        syms = ['symX', 'symY', 'symZ']
+        syms = ['symX', 'symY', 'symZ']; inlets = []
 
     # ---------------- 0/
-    def bc(f, dims, internal, wallbc, outletbc, cls='volScalarField'):
+    def bc(f, dims, internal, wallbc, outletbc, cls='volScalarField', inletbc=None):
         s = f"dimensions {dims};\ninternalField uniform {internal};\nboundaryField\n{{\n"
+        for p in inlets: s += f"    {p} {{ {inletbc} }}\n"
         for p in walls: s += f"    {p} {{ {wallbc} }}\n"
         for p in outlets: s += f"    {p} {{ {outletbc} }}\n"
         for p in empties: s += f"    {p} {{ type empty; }}\n"
@@ -120,20 +156,29 @@ def main():
         for p in syms: s += f"    {p} {{ type symmetryPlane; }}\n"
         s += "}\n"
         w(f'{d}/0.orig/{f}', cls, f, s)
+    Uin = f"({P['Uinf']} 0 0)"
     bc('alpha.water', '[0 0 0 0 0]', 0, 'type zeroGradient;',
-       'type inletOutlet; inletValue uniform 0; value uniform 0;')
-    bc('U', '[0 1 -1 0 0]', '(0 0 0)', 'type noSlip;',
-       'type pressureInletOutletVelocity; value uniform (0 0 0);', 'volVectorField')
+       'type inletOutlet; inletValue uniform 0; value uniform 0;', inletbc='type fixedValue; value uniform 0;')
+    bc('U', '[0 1 -1 0 0]', Uin, 'type noSlip;',
+       'type pressureInletOutletVelocity; value uniform (0 0 0);', 'volVectorField',
+       inletbc=f'type fixedValue; value uniform {Uin};')
     bc('p_rgh', '[1 -1 -2 0 0]', P['p'], 'type fixedFluxPressure; value uniform %g;' % P['p'],
-       'type fixedValue; value uniform %g;' % P['p'])
+       'type fixedValue; value uniform %g;' % P['p'], inletbc='type fixedFluxPressure; value uniform %g;' % P['p'])
     bc('p', '[1 -1 -2 0 0]', P['p'], 'type calculated; value uniform %g;' % P['p'],
-       'type calculated; value uniform %g;' % P['p'])
+       'type calculated; value uniform %g;' % P['p'], inletbc='type calculated; value uniform %g;' % P['p'])
     bc('T', '[0 0 0 1 0]', P['TG'], 'type zeroGradient;',
        ('type fixedValue; value uniform %g;' % P['TG']) if P['ToutletFixed'] else
-       'type inletOutlet; inletValue uniform %g; value uniform %g;' % (P['TG'], P['TG']))
+       'type inletOutlet; inletValue uniform %g; value uniform %g;' % (P['TG'], P['TG']),
+       inletbc='type fixedValue; value uniform %g;' % P['TG'])
+    if P['gasMix']:
+        for nm, val in [('H2O.air', P['Yinf']), ('AIR.air', 1 - P['Yinf'])]:
+            bc(nm, '[0 0 0 0 0]', val, 'type zeroGradient;',
+               'type inletOutlet; inletValue uniform %g; value uniform %g;' % (val, val),
+               inletbc='type fixedValue; value uniform %g;' % val)
     bc('Yv', '[0 0 0 0 0]', P['Yinf'], 'type zeroGradient;',
        ('type fixedValue; value uniform %g;' % P['Yinf']) if P['YoutletFixed'] else
-       'type inletOutlet; inletValue uniform %g; value uniform %g;' % (P['Yinf'], P['Yinf']))
+       'type inletOutlet; inletValue uniform %g; value uniform %g;' % (P['Yinf'], P['Yinf']),
+       inletbc='type fixedValue; value uniform %g;' % P['Yinf'])
 
     # ---------------- constant/
     w(f'{d}/constant/g', 'uniformDimensionedVectorField', 'g',
@@ -142,8 +187,25 @@ def main():
       f"phases (water air);\npMin 1000;\nsigma {P['sigma']};\n")
     w(f'{d}/constant/thermophysicalProperties.water', 'dictionary', 'thermophysicalProperties.water',
       thermo('rhoConst', P['rhoL'], P['WL'], P['cpL'], P['muL'], P['muL']*P['cpL']/P['kL']))
-    w(f'{d}/constant/thermophysicalProperties.air', 'dictionary', 'thermophysicalProperties.air',
-      thermo(P['gasEoS'], P['rhoG'], P['WG'], P['cpG'], P['muG'], P['muG']*P['cpG']/P['kG']))
+    if P['gasMix']:
+        sp = lambda W, cp, mu, k: f"""{{
+            specie {{ molWeight {W}; }}
+            thermodynamics {{ Cp {cp}; Hf 0; }}
+            transport {{ mu {mu}; Pr {mu*cp/k}; }}
+        }}"""
+        w(f'{d}/constant/thermophysicalProperties.air', 'dictionary', 'thermophysicalProperties.air', f"""
+        thermoType
+        {{
+            type heRhoThermo; mixture multiComponentMixture; transport const; thermo hConst;
+            equationOfState perfectGas; specie specie; energy sensibleEnthalpy;
+        }}
+        species (H2O AIR);
+        H2O {sp(P['WV'], P['cpV'], P['muV'], P['kV'])}
+        AIR {sp(P['WG'], P['cpG'], P['muG'], P['kG'])}
+        """)
+    else:
+        w(f'{d}/constant/thermophysicalProperties.air', 'dictionary', 'thermophysicalProperties.air',
+          thermo(P['gasEoS'], P['rhoG'], P['WG'], P['cpG'], P['muG'], P['muG']*P['cpG']/P['kG']))
     for ph in ['', '.water', '.air']:
         w(f'{d}/constant/turbulenceProperties{ph}', 'dictionary', 'turbulenceProperties' + ph,
           "simulationType laminar;\n")
@@ -151,7 +213,8 @@ def main():
               pressureWork='true', energyForm='conservative', kappaInterpolation='harmonic')
     ev.update(P['evap'])
     w(f'{d}/constant/evaporationProperties', 'dictionary', 'evaporationProperties',
-      ''.join(f"{k} {v};\n" for k, v in ev.items()))
+      ''.join(f"{k} {v};\n" for k, v in ev.items())
+      + ('holdDrop { ' + ' '.join(f"{k} {v};" for k, v in P['hold'].items()) + ' }\n' if P['hold'] else ''))
 
     # ---------------- system/
     w(f'{d}/system/setAlphaFieldDict', 'dictionary', 'setAlphaFieldDict', alphaInit)
@@ -161,7 +224,8 @@ def main():
         box = "box (1 1 1) (2 2 2);"
     w(f'{d}/system/setFieldsDict', 'dictionary', 'setFieldsDict', f"""
     defaultFieldValues ( );
-    regions ( boxToCell {{ {box} fieldValues ( volScalarFieldValue T {P['TL']} ); }} );
+    regions ( boxToCell {{ {box} fieldValues ( volScalarFieldValue T {P['TL']} ); }}
+              sphereToCell {{ origin (0 0 0); radius {P['R']*1.2 if args.geom == 'stream3D' else 0}; fieldValues ( volVectorFieldValue U (0 0 0) ); }} );
     """)
     w(f'{d}/system/controlDict', 'dictionary', 'controlDict', f"""
     application evapInterFoam;

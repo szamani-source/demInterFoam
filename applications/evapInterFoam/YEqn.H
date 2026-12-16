@@ -48,4 +48,11 @@ if (evapActive)
     YEqn.solve();
     fvOptions.correct(Yv);
     Yv.clamp_range(0, 1);
+
+    if (gasCompPtr)
+    {
+        updateGasComposition();
+        mixture.correctThermo();
+        mixture.correct();
+    }
 }

@@ -60,6 +60,8 @@ Description
 #include "isoAdvection.H"
 #include "twoPhaseMixtureThermo.H"
 #include "harmonic.H"
+#include "rhoReactionThermo.H"
+#include "basicSpecieMixture.H"
 #include "waterProperties.H"
 
 
@@ -114,6 +116,7 @@ int main(int argc, char *argv[])
         Info<< "Time = " << runTime.timeName() << nl << endl;
 
         #include "phaseChange.H"
+        #include "holdDrop.H"
 
         // --- Pressure-velocity PIMPLE corrector loop
         while (pimple.loop())

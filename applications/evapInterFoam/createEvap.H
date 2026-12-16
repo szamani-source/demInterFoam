@@ -63,6 +63,44 @@ volScalarField Yv
     mesh
 );
 
+// Optional multi-component gas (air + vapour): if the gas phase uses a
+// multiComponentMixture thermo, its vapour mass fraction follows Yv so that
+// gas density, heat capacity and conductivity include the vapour.
+basicSpecieMixture* gasCompPtr = nullptr;
+label vapourIndex = -1;
+if (isA<rhoReactionThermo>(mixture.thermo2()))
+{
+    gasCompPtr = &refCast<rhoReactionThermo>(mixture.thermo2()).composition();
+    const word vapourSpecie =
+        evapProperties.getOrDefault<word>("vapourSpecie", "H2O");
+    vapourIndex = gasCompPtr->species().find(vapourSpecie);
+    if (vapourIndex < 0 || gasCompPtr->species().size() != 2)
+    {
+        FatalErrorInFunction
+            << "Gas mixture must hold exactly two species, one of them "
+            << vapourSpecie << "; found " << gasCompPtr->species()
+            << exit(FatalError);
+    }
+    evap.Wv = gasCompPtr->W(vapourIndex);
+    evap.Wg = gasCompPtr->W(1 - vapourIndex);
+    Info<< "Multi-component gas: vapour " << vapourSpecie
+        << " W = " << evap.Wv << ", inert "
+        << gasCompPtr->species()[1 - vapourIndex] << " W = " << evap.Wg
+        << endl;
+}
+
+auto updateGasComposition = [&]()
+{
+    if (!gasCompPtr) return;
+    PtrList<volScalarField>& Ys = gasCompPtr->Y();
+    volScalarField Yc("Yc", max(min(Yv, scalar(1)), scalar(0)));
+    Ys[vapourIndex] == Yc;
+    Ys[1 - vapourIndex] == 1 - Yc;
+};
+updateGasComposition();
+mixture.correctThermo();
+mixture.correct();
+
 // Sharp evaporation source (liquid side), kg/m3/s, written for post-processing
 volScalarField mDot
 (
@@ -134,3 +172,15 @@ volScalarField alphaRho2
 alphaRho2.oldTime();
 
 mesh.setFluxRequired(Yv.name());
+
+// Drop holding (see holdDrop.H)
+const dictionary holdDict(evapProperties.subOrEmptyDict("holdDrop"));
+const bool holdDropActive = holdDict.getOrDefault<bool>("active", false);
+const vector holdDir(normalised(holdDict.getOrDefault<vector>("direction", vector(1, 0, 0))));
+const vector holdOrigin(holdDict.getOrDefault<vector>("origin", Zero));
+const scalar holdTau = holdDict.getOrDefault<scalar>("tau", 1e-4);
+scalar holdGI = holdDict.getOrDefault<scalar>("g0", 0);
+scalar holdG = holdGI;
+scalar holdXold = -GREAT;
+scalar holdU = 0;
+const vector gBase(g.value());

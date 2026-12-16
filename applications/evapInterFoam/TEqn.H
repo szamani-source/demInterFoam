@@ -82,3 +82,8 @@ if (solveEnergy)
         mixture.correct();
     }
 }
+else
+{
+    // Still update the mixture (interface curvature, transport properties)
+    mixture.correct();
+}
