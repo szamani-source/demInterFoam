@@ -39,8 +39,11 @@ public:
     {
         const polyBoundaryMesh& pbm = mesh.boundaryMesh();
         // Area-weighted centroid of each cyclic patch over all processors,
-        // including its faces on processorCyclic patches
-        const label nP = pbm.size();
+        // including its faces on processorCyclic patches. Only the
+        // non-processor patches are reduced: they are the same on every
+        // processor, while the number of processor patches differs (a list
+        // of pbm.size() gave MPI_ERR_TRUNCATE on 4 slabs)
+        const label nP = pbm.nNonProcessor();
         vectorField sumAx(nP, Zero);
         scalarField sumA(nP, Zero);
         boolList isCyc(nP, false);
@@ -55,7 +58,7 @@ public:
             {
                 target = pp.index();
             }
-            if (target < 0) continue;
+            if (target < 0 || target >= nP) continue;
             isCyc[target] = true;
             forAll(pp, i)
             {
@@ -68,7 +71,7 @@ public:
         Pstream::listReduce(sumA, sumOp<scalar>());
         Pstream::listReduce(isCyc, orOp<bool>());
 
-        forAll(pbm, patchi)
+        for (label patchi = 0; patchi < nP; ++patchi)
         {
             if (!isCyc[patchi] || !isA<cyclicPolyPatch>(pbm[patchi])) continue;
             const cyclicPolyPatch& cp = refCast<const cyclicPolyPatch>(pbm[patchi]);
