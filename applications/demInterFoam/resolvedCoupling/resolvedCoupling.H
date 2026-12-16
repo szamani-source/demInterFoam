@@ -37,6 +37,8 @@ Description
 #include "vector2D.H"
 #include "basicKinematicCollidingCloud.H"
 #include "periodicImages.H"
+#include "indexedOctree.H"
+#include "treeDataPoint.H"
 
 namespace Foam
 {
@@ -193,6 +195,12 @@ private:
     //- Cached face curvature for the paraboloid model and its time index
     mutable autoPtr<surfaceScalarField> KfPtr_;
     mutable label KfTimeIndex_;
+
+    //- Wall faces of the whole mesh (centres, unit normals) and a search
+    //  tree on their centres, for the curvature wall mirror (built once)
+    mutable pointField wallFc_;
+    mutable vectorField wallFn_;
+    mutable autoPtr<indexedOctree<treeDataPoint>> wallTree_;
 
     //- Cell curvature (written for post-processing)
     mutable volScalarField Kc_;

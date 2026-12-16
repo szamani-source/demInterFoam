@@ -585,20 +585,45 @@ void Foam::resolvedCoupling::addUnresolvedForces
         const volVectorField& fn = surf.normal();
         const volScalarField& alpha = *alphaPtr_;
         const volVectorField gA(fvc::grad(alpha));
+        // Coupled boundary faces: neighbour alpha and the direction to the
+        // neighbour cell centre
+        const label nInt = mesh_.nInternalFaces();
+        scalarField aNbrB(mesh_.nBoundaryFaces(), -1);
+        vectorField dNbrB(mesh_.nBoundaryFaces(), Zero);
+        forAll(mesh_.boundary(), patchi)
+        {
+            const fvPatch& pp = mesh_.boundary()[patchi];
+            if (!pp.coupled()) continue;
+            const scalarField an(alpha.boundaryField()[patchi].patchNeighbourField());
+            const vectorField dl(pp.delta());
+            forAll(an, i)
+            {
+                aNbrB[pp.start() - nInt + i] = an[i];
+                dNbrB[pp.start() - nInt + i] = dl[i];
+            }
+        }
+        const indexedOctree<treeDataCell>& cTree = mesh_.cellTree();
         forAll(particles_, k)
         {
             if (wResolved_[k] >= 1) continue;
             const point& x = particles_[k].x;
             labelList search(kCells_[k]);
-            if (kernelMethod_ == "diffusion" && pCell_[k] >= 0)
+            if (kernelMethod_ == "diffusion")
             {
-                labelHashSet nb;
-                for (const label pi : mesh_.cellPoints()[pCell_[k]])
+                // Cells around the particle on every processor, and around
+                // its periodic images
+                const scalar rb = 1.5*hP_[k];
+                labelHashSet nb
+                (
+                    cTree.findBox(treeBoundBox(x - vector::one*rb, x + vector::one*rb))
+                );
+                for (const vector& sh : periodic_.shifts())
                 {
-                    for (const label cj : mesh_.pointCells()[pi])
-                    {
-                        nb.insert(cj);
-                    }
+                    const treeBoundBox bi
+                    (
+                        x + sh - vector::one*rb, x + sh + vector::one*rb
+                    );
+                    if (bi.overlaps(cTree.bb())) nb.insert(cTree.findBox(bi));
                 }
                 search = nb.sortedToc();
             }
@@ -611,18 +636,30 @@ void Foam::resolvedCoupling::addUnresolvedForces
                 {
                     for (const label fi : mesh_.cells()[ci])
                     {
-                        if (!mesh_.isInternalFace(fi)) continue;
-                        const label nb =
-                            (mesh_.faceOwner()[fi] == ci)
-                          ? mesh_.faceNeighbour()[fi]
-                          : mesh_.faceOwner()[fi];
-                        if (alpha[ci] < 0.99 || alpha[nb] > 0.01) continue;
+                        scalar aN;
+                        vector n;
+                        if (mesh_.isInternalFace(fi))
+                        {
+                            const label nb =
+                                (mesh_.faceOwner()[fi] == ci)
+                              ? mesh_.faceNeighbour()[fi]
+                              : mesh_.faceOwner()[fi];
+                            aN = alpha[nb];
+                            n = mesh_.C()[nb] - mesh_.C()[ci];
+                        }
+                        else
+                        {
+                            // processor / cyclic face (aNbrB < 0 otherwise)
+                            aN = aNbrB[fi - nInt];
+                            n = dNbrB[fi - nInt];
+                            if (aN < 0) continue;
+                        }
+                        if (alpha[ci] < 0.99 || aN > 0.01) continue;
                         const point& xf = mesh_.faceCentres()[fi];
                         const vector dxf(periodic_.minImage(xf - x));
                         const scalar dd = magSqr(dxf);
                         if (dd < dBest[k])
                         {
-                            vector n(mesh_.C()[nb] - mesh_.C()[ci]);
                             n /= max(mag(n), VSMALL);
                             dBest[k] = dd;
                             nG[k] = n;

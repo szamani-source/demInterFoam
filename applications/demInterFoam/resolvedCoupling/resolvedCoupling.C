@@ -27,6 +27,9 @@
 #include "cyclicPolyPatch.H"
 #include "processorPolyPatch.H"
 #include "processorCyclicPolyPatch.H"
+#include "syncTools.H"
+#include "indexedOctree.H"
+#include "treeDataPoint.H"
 
 // * * * * * * * * * * * * * * * * Constructor * * * * * * * * * * * * * * * //
 
@@ -796,12 +799,54 @@ Foam::resolvedCoupling::directForcing
                         grown[nei[facei]] = true;
                     }
                 }
+                // Across processor and cyclic faces
+                boolList nbrSlip;
+                syncTools::swapBoundaryCellList(mesh_, slipCell, nbrSlip);
+                const label nInt = mesh_.nInternalFaces();
+                forAll(nbrSlip, bfi)
+                {
+                    if (nbrSlip[bfi])
+                    {
+                        grown[mesh_.faceOwner()[nInt + bfi]] = true;
+                    }
+                }
                 slipCell.transfer(grown);
             }
         }
         vectorField& f = fIB_.primitiveFieldRef();
         f = Zero;
         tmp<volVectorField> tinc = tmp<volVectorField>::New("fIBsrc", fIB_);
+
+        // Target velocity of a reconstruction cell from its probe value
+        auto reconstructed = [&](const label celli, const vector& Uref)
+        {
+            const particleInfo& pk = particles_[owner_[celli]];
+            const scalar R = 0.5*pk.d;
+            const vector r(periodic_.minImage(C[celli] - pk.x));
+            const scalar dist = mag(r);
+            const scalar h = Foam::cbrt(V[celli]);
+            const vector n(r/max(dist, VSMALL));
+            const vector Us(pk.U + (pk.omega ^ (R*n)));
+            vector Utar(Us + (Uref - Us)*(dist - R)/(dist + h - R));
+
+            // Contact-line slip: in free-surface cells next to the
+            // particle only the normal velocity is imposed, so the
+            // contact line can move along the surface. Full no-slip
+            // pins it to the particle (contact-line paradox) and a
+            // sphere entering water drags an air column down with it.
+            if (aCL && slipCell[celli])
+            {
+                const vector& Uc = U[celli];
+                Utar = (Utar & n)*n + (Uc - (Uc & n)*n);
+            }
+            return Utar;
+        };
+
+        // Probes that lie on another processor (or across a processor-
+        // cyclic plane): sampled there, below
+        DynamicList<label> pendCell;
+        DynamicList<point> pendProbe;
+
         forAll(C, celli)
         {
             const label k = owner_[celli];
@@ -811,11 +856,10 @@ Foam::resolvedCoupling::directForcing
             const vector r(periodic_.minImage(C[celli] - pk.x));
             const scalar dist = mag(r);
             const scalar h = Foam::cbrt(V[celli]);
-            const vector Urig(pk.U + (pk.omega ^ r));
             vector Utar;
             if (dist <= R)
             {
-                Utar = Urig;
+                Utar = pk.U + (pk.omega ^ r);
             }
             else if (dist < R + reconstructBand_*h)
             {
@@ -824,31 +868,61 @@ Foam::resolvedCoupling::directForcing
                 const label cp = mesh_.findCell(probe);
                 if (cp < 0)
                 {
+                    pendCell.append(celli);
+                    pendProbe.append(probe);
                     continue;
                 }
-                const vector Us(pk.U + (pk.omega ^ (R*n)));
-                const vector Uref(UI.interpolate(probe, cp));
-                Utar = Us + (Uref - Us)*(dist - R)/(dist + h - R);
-
-                // Contact-line slip: in free-surface cells next to the
-                // particle only the normal velocity is imposed, so the
-                // contact line can move along the surface. Full no-slip
-                // pins it to the particle (contact-line paradox) and a
-                // sphere entering water drags an air column down with it.
-                if (aCL)
-                {
-                    if (slipCell[celli])
-                    {
-                        const vector& Uc = U[celli];
-                        Utar = (Utar & n)*n + (Uc - (Uc & n)*n);
-                    }
-                }
+                Utar = reconstructed(celli, UI.interpolate(probe, cp));
             }
             else
             {
                 continue;
             }
             f[celli] = rho_[celli]*rdt*(Utar - U[celli]);
+        }
+
+        if (Pstream::parRun())
+        {
+            List<pointField> allProbe(Pstream::nProcs());
+            allProbe[Pstream::myProcNo()] = pendProbe;
+            Pstream::allGatherList(allProbe);
+            label nTot = 0, myOff = 0;
+            forAll(allProbe, proci)
+            {
+                if (proci == Pstream::myProcNo()) myOff = nTot;
+                nTot += allProbe[proci].size();
+            }
+            if (nTot)
+            {
+                List<vector> val(nTot, Zero);
+                scalarList cnt(nTot, Zero);
+                label j = 0;
+                for (const pointField& pl : allProbe)
+                {
+                    for (const point& p : pl)
+                    {
+                        const label c = mesh_.findCell(p);
+                        if (c >= 0)
+                        {
+                            val[j] = UI.interpolate(p, c);
+                            cnt[j] = 1;
+                        }
+                        ++j;
+                    }
+                }
+                Pstream::listReduce(val, sumOp<vector>());
+                Pstream::listReduce(cnt, sumOp<scalar>());
+                forAll(pendCell, i)
+                {
+                    const label celli = pendCell[i];
+                    if (cnt[myOff + i] < 0.5) continue;
+                    const vector Utar
+                    (
+                        reconstructed(celli, val[myOff + i]/cnt[myOff + i])
+                    );
+                    f[celli] = rho_[celli]*rdt*(Utar - U[celli]);
+                }
+            }
         }
         tinc.ref().primitiveFieldRef() = f;
         tinc.ref().correctBoundaryConditions();
@@ -1019,6 +1093,7 @@ void Foam::resolvedCoupling::conserveLiquidVolume(volScalarField& alpha1)
         {
             break;
         }
+        alpha1.correctBoundaryConditions();
         const volVectorField gradAlpha(fvc::grad(alpha1));
         scalarField w(a.size(), Zero);
         forAll(a, celli)
@@ -1138,6 +1213,60 @@ void Foam::resolvedCoupling::extrapolateAlphaImpl(volScalarField& alpha1)
 
     labelList order(sortedOrder(key));
 
+    // Coupled (processor, cyclic) boundary faces: neighbour values of
+    // alpha, refreshed before each sweep, so the extrapolation stencil is
+    // the same as in serial
+    const label nInt = mesh_.nInternalFaces();
+    const label nBnd = mesh_.nBoundaryFaces();
+    boolList coupledB(nBnd, false);
+    vectorField SfB(nBnd, Zero);
+    forAll(mesh_.boundary(), patchi)
+    {
+        const fvPatch& pp = mesh_.boundary()[patchi];
+        const label off = pp.start() - nInt;
+        forAll(pp, i)
+        {
+            coupledB[off + i] = pp.coupled();
+            SfB[off + i] = pp.Sf()[i];
+        }
+    }
+    scalarField aNbr(nBnd, Zero);
+    auto updateNbr = [&]()
+    {
+        forAll(mesh_.boundary(), patchi)
+        {
+            const fvPatch& pp = mesh_.boundary()[patchi];
+            if (!pp.coupled()) continue;
+            const scalarField an
+            (
+                alpha1.boundaryField()[patchi].patchNeighbourField()
+            );
+            const label off = pp.start() - nInt;
+            forAll(an, i) aNbr[off + i] = an[i];
+        }
+    };
+    // Neighbour value and outward area vector of face facei of celli;
+    // false for non-coupled boundary faces
+    auto faceNbr = [&]
+    (
+        const label facei, const label celli, const scalarField& a,
+        scalar& aN, vector& s
+    )
+    {
+        if (facei < nInt)
+        {
+            const bool isOwn = (own[facei] == celli);
+            aN = a[isOwn ? nei[facei] : own[facei]];
+            s = isOwn ? Sf[facei] : -Sf[facei];
+            return true;
+        }
+        const label bfi = facei - nInt;
+        if (!coupledB[bfi]) return false;
+        aN = aNbr[bfi];
+        s = SfB[bfi];
+        return true;
+    };
+
 
     if (extrapolationModel_ == "fujita")
     {
@@ -1153,6 +1282,7 @@ void Foam::resolvedCoupling::extrapolateAlphaImpl(volScalarField& alpha1)
         for (label it = 0; it < nPseudo_; ++it)
         {
             const volVectorField gradAlpha(fvc::grad(alpha1));
+            updateNbr();
             scalarField& a = alpha1.primitiveFieldRef();
 
             for (const label oi : order)
@@ -1163,18 +1293,17 @@ void Foam::resolvedCoupling::extrapolateAlphaImpl(volScalarField& alpha1)
                 scalar sIn = 0, conv = 0;
                 for (const label facei : cells[celli])
                 {
-                    if (facei >= mesh_.nInternalFaces())
+                    scalar aN;
+                    vector s;
+                    if (!faceNbr(facei, celli, a, aN, s))
                     {
                         continue;
                     }
-                    const bool isOwn = (own[facei] == celli);
-                    const label nb = isOwn ? nei[facei] : own[facei];
-                    const vector s(isOwn ? Sf[facei] : -Sf[facei]);
                     const scalar vs = (v & s);
                     if (vs < 0)
                     {
                         sIn -= vs;
-                        conv += vs*(a[nb] - a[celli]);
+                        conv += vs*(aN - a[celli]);
                     }
                 }
                 if (sIn < VSMALL)
@@ -1202,6 +1331,7 @@ void Foam::resolvedCoupling::extrapolateAlphaImpl(volScalarField& alpha1)
     for (label pass = 0; pass < nExtrapolation_; ++pass)
     {
         const volVectorField gradAlpha(fvc::grad(alpha1));
+        updateNbr();
         scalarField& a = alpha1.primitiveFieldRef();
 
         for (const label oi : order)
@@ -1226,18 +1356,17 @@ void Foam::resolvedCoupling::extrapolateAlphaImpl(volScalarField& alpha1)
             scalar sw = 0, sa = 0;
             for (const label facei : cells[celli])
             {
-                if (facei >= mesh_.nInternalFaces())
+                scalar aN;
+                vector s;
+                if (!faceNbr(facei, celli, a, aN, s))
                 {
                     continue;
                 }
-                const bool isOwn = (own[facei] == celli);
-                const label nb = isOwn ? nei[facei] : own[facei];
-                const vector s(isOwn ? Sf[facei] : -Sf[facei]);
                 const scalar w = (e & s);
                 if (w > 0)
                 {
                     sw += w;
-                    sa += w*a[nb];
+                    sa += w*aN;
                 }
             }
 
@@ -1556,21 +1685,69 @@ void Foam::resolvedCoupling::correctVelocity
                 max(label(400), label(16*constant::mathematical::pi*sqr(R/h0)));
             const scalar dA = 4*constant::mathematical::pi*sqr(R)/N;
             const scalar ga = constant::mathematical::pi*(3 - Foam::sqrt(5.0));
-            for (label i = 0; i < N; ++i)
+            // Probe values sampled on whichever processor holds each probe
+            // point (summed over processors), so that a surface point near
+            // a processor boundary sees both of its probes; the force is
+            // then evaluated once (master) from the complete samples
+            scalarList sp(N, Zero), sr(N, Zero), sm(N, Zero), cp(N, Zero);
+            scalarList sq(N, Zero), cq(N, Zero);
+            List<vector> sU(N, Zero), sUq(N, Zero);
+            auto normalI = [&](const label i)
             {
                 const scalar nz = 1 - 2*(i + 0.5)/N;
                 const scalar nr = Foam::sqrt(max(0.0, 1 - nz*nz));
                 const scalar ph = i*ga;
-                const vector n(nr*Foam::cos(ph), nr*Foam::sin(ph), nz);
+                return vector(nr*Foam::cos(ph), nr*Foam::sin(ph), nz);
+            };
+            for (label i = 0; i < N; ++i)
+            {
+                const vector n(normalI(i));
                 const point xs(pk.x + R*n);
                 const point xp(xs + delta*n);
                 const point xpw(periodic_.wrap(xp));
-                const label cp = mesh_.findCell(xpw);
-                if (cp < 0) continue;
-                const scalar pp = pI.interpolate(xpw, cp);
-                const scalar rp = rI.interpolate(xpw, cp);
-                const scalar mp = mI.interpolate(xpw, cp);
-                const vector Up(UI.interpolate(xpw, cp));
+                const label c1 = mesh_.findCell(xpw);
+                if (c1 >= 0)
+                {
+                    sp[i] = pI.interpolate(xpw, c1);
+                    sr[i] = rI.interpolate(xpw, c1);
+                    sm[i] = mI.interpolate(xpw, c1);
+                    sU[i] = UI.interpolate(xpw, c1);
+                    cp[i] = 1;
+                }
+                if (probeExtrapolate_)
+                {
+                    const point xq(xs + (delta + h0)*n);
+                    const point xqw(periodic_.wrap(xq));
+                    const label c2 = mesh_.findCell(xqw);
+                    if (c2 >= 0)
+                    {
+                        sq[i] =
+                            pI.interpolate(xqw, c2)
+                          + rI.interpolate(xqw, c2)*(g & (xs - xq));
+                        sUq[i] = UI.interpolate(xqw, c2);
+                        cq[i] = 1;
+                    }
+                }
+            }
+            Pstream::listReduce(sp, sumOp<scalar>());
+            Pstream::listReduce(sr, sumOp<scalar>());
+            Pstream::listReduce(sm, sumOp<scalar>());
+            Pstream::listReduce(sU, sumOp<vector>());
+            Pstream::listReduce(cp, sumOp<scalar>());
+            Pstream::listReduce(sq, sumOp<scalar>());
+            Pstream::listReduce(sUq, sumOp<vector>());
+            Pstream::listReduce(cq, sumOp<scalar>());
+            if (!Pstream::master()) continue;
+            for (label i = 0; i < N; ++i)
+            {
+                if (cp[i] < 0.5) continue;
+                const vector n(normalI(i));
+                const point xs(pk.x + R*n);
+                const point xp(xs + delta*n);
+                const scalar pp = sp[i]/cp[i];
+                const scalar rp = sr[i]/cp[i];
+                const scalar mp = sm[i]/cp[i];
+                const vector Up(sU[i]/cp[i]);
                 const vector Us(pk.U + (pk.omega ^ (R*n)));
                 Uavg[k] += dA*Up; Aw[k] += dA; rAvg[k] += dA*rp;
                 mAvg[k] += dA*mp;
@@ -1578,30 +1755,21 @@ void Foam::resolvedCoupling::correctVelocity
                 vector ur(Up - Us);
                 ur -= (ur & n)*n;
                 vector tau(mp*ur/delta);
-                if (probeExtrapolate_)
+                if (probeExtrapolate_ && cq[i] > 0.5)
                 {
-                    const point xq(xs + (delta + h0)*n);
-                    const point xqw(periodic_.wrap(xq));
-                    const label cq = mesh_.findCell(xqw);
-                    if (cq >= 0)
-                    {
-                        // Linear extrapolation of the hydrostatically
-                        // shifted pressure; shear from a quadratic
-                        // no-slip profile u = a y + b y^2 through the two
-                        // probes, du/dy(0) = a
-                        const scalar pq =
-                            pI.interpolate(xqw, cq)
-                          + rI.interpolate(xqw, cq)*(g & (xs - xq));
-                        ps += (ps - pq)*delta/h0;
-                        vector uq(UI.interpolate(xqw, cq) - Us);
-                        uq -= (uq & n)*n;
-                        const scalar y1 = delta, y2 = delta + h0;
-                        const vector a
-                        (
-                            (ur*sqr(y2) - uq*sqr(y1))/(y1*y2*(y2 - y1))
-                        );
-                        tau = mp*a;
-                    }
+                    // Linear extrapolation of the hydrostatically shifted
+                    // pressure; shear from a quadratic no-slip profile
+                    // u = a y + b y^2 through the two probes, du/dy(0) = a
+                    const scalar pq = sq[i]/cq[i];
+                    ps += (ps - pq)*delta/h0;
+                    vector uq(sUq[i]/cq[i] - Us);
+                    uq -= (uq & n)*n;
+                    const scalar y1 = delta, y2 = delta + h0;
+                    const vector a
+                    (
+                        (ur*sqr(y2) - uq*sqr(y1))/(y1*y2*(y2 - y1))
+                    );
+                    tau = mp*a;
                 }
                 const vector t((-ps*n + tau)*dA);
                 Fs[k] += t;
@@ -1746,7 +1914,7 @@ void Foam::resolvedCoupling::correctVelocity
         );
         if (phiIB_.needReference())
         {
-            phiIBEqn.setReference(0, 0);
+            phiIBEqn.setReference(Pstream::master() ? 0 : -1, 0);
         }
         phiIBEqn.solve(mesh_.solver("phiIB"));
 
@@ -1834,9 +2002,6 @@ void Foam::resolvedCoupling::paraboloidCurvature
     const volVectorField& fn = surf.normal();
     const volVectorField gradAlpha(fvc::grad(alpha1));
 
-    const labelListList& cellPoints = mesh_.cellPoints();
-    const labelListList& pointCells = mesh_.pointCells();
-
     scalarField& K = Kc_.primitiveFieldRef();
     K = 0;
     boolList hasK(mesh_.nCells(), false);
@@ -1868,45 +2033,51 @@ void Foam::resolvedCoupling::paraboloidCurvature
     // parallel (zoneDistribute's cyclic handling misses processorCyclic, and
     // blockMesh cyclics report no separation vector).
     DynamicList<vector> shifts;
-    {
-        bool hasCyclic = false;
-        for (const polyPatch& pp : mesh_.boundaryMesh())
-        {
-            if (isA<cyclicPolyPatch>(pp) || isA<processorCyclicPolyPatch>(pp))
-            {
-                hasCyclic = true;
-            }
-        }
-        Pstream::reduceOr(hasCyclic);
-        const boundBox bb(mesh_.points(), true);
-        const vector L(bb.span());
-        const label nS = hasCyclic ? 1 : 0;
-        for (label a = -nS; a <= nS; ++a)
-        for (label b = -nS; b <= nS; ++b)
-        for (label d = -nS; d <= nS; ++d)
-        {
-            shifts.append(vector(a*L.x(), b*L.y(), d*L.z()));
-        }
-    }
+    shifts.append(Zero);
+    shifts.append(periodic_.shifts());
 
     // Wall faces per cell, for mirror points (90 degree contact angle on
     // walls: the fit sees the interface continued symmetrically through the
     // wall instead of a one-sided stencil)
-    List<DynamicList<label>> wallFacesOf(mesh_.nCells());
-    if (wallMirror_)
+    if (wallMirror_ && !wallTree_)
     {
+        // Wall faces of all processors (the mirror of a cell next to a
+        // processor boundary may come from a neighbour's wall face)
+        DynamicList<point> fcL;
+        DynamicList<vector> fnL;
         for (const polyPatch& pp : mesh_.boundaryMesh())
         {
-            if (!isA<wallPolyPatch>(pp))
-            {
-                continue;
-            }
+            if (!isA<wallPolyPatch>(pp)) continue;
             forAll(pp, i)
             {
-                const label facei = pp.start() + i;
-                wallFacesOf[mesh_.faceOwner()[facei]].append(facei);
+                fcL.append(pp.faceCentres()[i]);
+                fnL.append(pp.faceAreas()[i]/mag(pp.faceAreas()[i]));
             }
         }
+        List<pointField> allC(Pstream::nProcs());
+        List<vectorField> allN(Pstream::nProcs());
+        allC[Pstream::myProcNo()] = fcL;
+        allN[Pstream::myProcNo()] = fnL;
+        Pstream::allGatherList(allC);
+        Pstream::allGatherList(allN);
+        DynamicList<point> gC;
+        DynamicList<vector> gN;
+        forAll(allC, proci)
+        {
+            gC.append(allC[proci]);
+            gN.append(allN[proci]);
+        }
+        wallFc_ = gC;
+        wallFn_ = gN;
+        treeBoundBox bb(boundBox(mesh_.points(), true));
+        bb.inflate(1e-3);
+        wallTree_.reset
+        (
+            new indexedOctree<treeDataPoint>
+            (
+                treeDataPoint(wallFc_), bb, 8, 10, 3.0
+            )
+        );
     }
 
     forAll(isIface, celli)
@@ -2042,35 +2213,34 @@ void Foam::resolvedCoupling::paraboloidCurvature
 
         if (wallMirror_)
         {
+            // Wall faces near the cell (within the reach of its point
+            // neighbours), one mirror per distinct wall plane
             DynamicList<label> planes;
-            for (const label pi : cellPoints[celli])
+            const scalar rW = 2.02*cellRadius_[celli];
+            const labelList near
+            (
+                wallTree_().findSphere(mesh_.C()[celli], sqr(rW))
+            );
+            for (const label fi : near)
             {
-                for (const label cj : pointCells[pi])
+                const vector& nfi = wallFn_[fi];
+                bool dup = false;
+                for (const label fk : planes)
                 {
-                    for (const label fi : wallFacesOf[cj])
+                    if
+                    (
+                        (nfi & wallFn_[fk]) > 0.999
+                     && mag((wallFc_[fi] - wallFc_[fk]) & wallFn_[fk])
+                      < 1e-6*Foam::cbrt(mesh_.V()[celli])
+                    )
                     {
-                        // One mirror per distinct wall plane
-                        const vector nfi(mesh_.faceAreas()[fi]/mag(mesh_.faceAreas()[fi]));
-                        bool dup = false;
-                        for (const label fk : planes)
-                        {
-                            const vector nfk(mesh_.faceAreas()[fk]/mag(mesh_.faceAreas()[fk]));
-                            if
-                            (
-                                (nfi & nfk) > 0.999
-                             && mag((mesh_.faceCentres()[fi] - mesh_.faceCentres()[fk]) & nfk)
-                              < 1e-6*Foam::cbrt(mesh_.V()[celli])
-                            )
-                            {
-                                dup = true;
-                                break;
-                            }
-                        }
-                        if (!dup)
-                        {
-                            planes.append(fi);
-                        }
+                        dup = true;
+                        break;
                     }
+                }
+                if (!dup)
+                {
+                    planes.append(fi);
                 }
             }
             if (planes.size())
@@ -2081,8 +2251,8 @@ void Foam::resolvedCoupling::paraboloidCurvature
                 wts.append(w0);
                 for (const label fi : planes)
                 {
-                    const vector nf(mesh_.faceAreas()[fi]/mag(mesh_.faceAreas()[fi]));
-                    const point& xf = mesh_.faceCentres()[fi];
+                    const vector& nf = wallFn_[fi];
+                    const point& xf = wallFc_[fi];
                     const label nP = pts.size();
                     for (label pj = 0; pj < nP; ++pj)
                     {
@@ -2169,34 +2339,59 @@ void Foam::resolvedCoupling::paraboloidCurvature
 
     // Interface cells inside the particles (virtual interface) take the
     // curvature of the nearest fluid interface cell, so the CSF integrated
-    // over the particle carries the capillary pull of the real interface
-    forAll(isIface, celli)
+    // over the particle carries the capillary pull of the real interface.
+    // Searched over the point-neighbour stencil across processor and cyclic
+    // boundaries (zoneDistribute, as for the fit)
+    volScalarField hasKF
+    (
+        IOobject("hasK", mesh_.time().timeName(), mesh_),
+        mesh_,
+        dimensionedScalar(dimless, Zero),
+        fvPatchFieldBase::zeroGradientType()
+    );
+    forAll(hasK, celli) hasKF[celli] = (hasK[celli] ? 1 : 0);
     {
-        if (!isIface[celli] || lam[celli] < 0.5)
+        const Map<scalar> mapK(exchange.getDatafromOtherProc(zone, Kc_));
+        const Map<scalar> mapHasK(exchange.getDatafromOtherProc(zone, hasKF));
+        scalarField Knew(K);
+        forAll(isIface, celli)
         {
-            continue;
-        }
-        scalar best = GREAT;
-        label jBest = -1;
-        for (const label pi : cellPoints[celli])
-        {
-            for (const label cj : pointCells[pi])
+            if (!isIface[celli] || lam[celli] < 0.5)
             {
-                if (hasK[cj] && lam[cj] < 0.5)
+                continue;
+            }
+            scalar best = GREAT;
+            scalar Kbest = 0;
+            bool found = false;
+            for (const label gIdx : gStencil[celli])
+            {
+                if
+                (
+                    exchange.getValue(hasKF, mapHasK, gIdx) < 0.5
+                 || exchange.getValue(lambda_, mapLam, gIdx) >= 0.5
+                )
                 {
-                    const scalar dist = magSqr(mesh_.C()[cj] - mesh_.C()[celli]);
-                    if (dist < best)
-                    {
-                        best = dist;
-                        jBest = cj;
-                    }
+                    continue;
+                }
+                const point Cj(exchange.getValue(mesh_.C(), mapCC, gIdx));
+                scalar dist = GREAT;
+                for (const vector& sh : shifts)
+                {
+                    dist = min(dist, magSqr(Cj + sh - mesh_.C()[celli]));
+                }
+                if (dist < best)
+                {
+                    best = dist;
+                    Kbest = exchange.getValue(Kc_, mapK, gIdx);
+                    found = true;
                 }
             }
+            if (found)
+            {
+                Knew[celli] = Kbest;
+            }
         }
-        if (jBest >= 0)
-        {
-            K[celli] = K[jBest];
-        }
+        K = Knew;
     }
     forAll(isIface, celli)
     {
@@ -2205,6 +2400,8 @@ void Foam::resolvedCoupling::paraboloidCurvature
             hasK[celli] = true;
         }
     }
+    forAll(hasK, celli) hasKF[celli] = (hasK[celli] ? 1 : 0);
+    hasKF.correctBoundaryConditions();
 
     Kc_.correctBoundaryConditions();
 
@@ -2237,11 +2434,12 @@ void Foam::resolvedCoupling::paraboloidCurvature
             const fvPatch& pp = mesh_.boundary()[patchi];
             if (!pp.coupled()) continue;
             const scalarField KN(Kc_.boundaryField()[patchi].patchNeighbourField());
+            const scalarField HN(hasKF.boundaryField()[patchi].patchNeighbourField());
             const labelUList& fcl = pp.faceCells();
             forAll(fcl, i)
             {
                 const scalar Ko = K[fcl[i]];
-                const bool ho = hasK[fcl[i]], hn = (KN[i] != 0);
+                const bool ho = hasK[fcl[i]], hn = (HN[i] > 0.5);
                 Kfb[patchi][i] =
                     (ho && hn) ? 0.5*(Ko + KN[i]) : (ho ? Ko : (hn ? KN[i] : 0));
             }
@@ -2273,11 +2471,13 @@ Foam::resolvedCoupling::surfaceTensionForce
         //   m = -cos(theta) n_s + sin(theta) t,
         // n_s the outward particle normal, t the unit tangential part of the
         // current interface normal (pointing towards the liquid)
-        const vectorField& Cf = mesh_.Cf().primitiveField();
-        vectorField& nf = nHatfv.primitiveFieldRef();
-        const scalarField& magGrad = mag(gradAlphaf)().primitiveField();
-
-        forAll(Cf, facei)
+        // One face: centre xf, |grad alpha|_f, owner cell size h, solid
+        // fractions on either side (lo, ln), interface normal m (in/out)
+        auto correctFace = [&]
+        (
+            const point& xf, const scalar mg, const scalar h,
+            const scalar lo, const scalar ln, vector& m
+        )
         {
             // Nearest particle surface
             scalar best = GREAT;
@@ -2285,51 +2485,76 @@ Foam::resolvedCoupling::surfaceTensionForce
             forAll(particles_, k)
             {
                 const scalar s =
-                    mag(mag(periodic_.minImage(Cf[facei] - particles_[k].x)) - 0.5*particles_[k].d);
+                    mag
+                    (
+                        mag(periodic_.minImage(xf - particles_[k].x))
+                      - 0.5*particles_[k].d
+                    );
                 if (s < best)
                 {
                     best = s;
                     kBest = k;
                 }
             }
-
-            const label own = mesh_.owner()[facei];
-            const scalar h = 2*cellRadius_[own]/Foam::sqrt(3.0);
-
-            if (kBest < 0 || best > bandWidth_*h || magGrad[facei] < 0.01/h)
+            if (kBest < 0 || best > bandWidth_*h || mg < 0.01/h)
             {
-                continue;
+                return;
             }
-
-            if (surfaceFacesOnly_)
+            if (surfaceFacesOnly_ && ((lo >= 0.5) == (ln >= 0.5)))
             {
-                if (facei >= mesh_.nInternalFaces())
-                {
-                    continue;
-                }
-                const scalar lo = lambda_[own];
-                const scalar ln = lambda_[mesh_.neighbour()[facei]];
-                if ((lo >= 0.5) == (ln >= 0.5))
-                {
-                    continue;
-                }
+                return;
             }
-
-            const vector dr(periodic_.minImage(Cf[facei] - particles_[kBest].x));
+            const vector dr(periodic_.minImage(xf - particles_[kBest].x));
 
             // Wetting condition on the fluid side only
             if (contactLine_ && mag(dr) < 0.5*particles_[kBest].d)
             {
-                continue;
+                return;
             }
             const vector n(dr/(mag(dr) + VSMALL));
-            const vector m(nf[facei]);
             const vector mt(m - (m & n)*n);
             if (mag(mt) < 1e-6)
             {
-                continue;
+                return;
             }
-            nf[facei] = -Foam::cos(thetaP(kBest))*n + Foam::sin(thetaP(kBest))*mt/mag(mt);
+            m = -Foam::cos(thetaP(kBest))*n
+              + Foam::sin(thetaP(kBest))*mt/mag(mt);
+        };
+
+        const vectorField& Cf = mesh_.Cf().primitiveField();
+        vectorField& nf = nHatfv.primitiveFieldRef();
+        const surfaceScalarField magGradf(mag(gradAlphaf));
+        const scalarField& magGrad = magGradf.primitiveField();
+        forAll(Cf, facei)
+        {
+            const label own = mesh_.owner()[facei];
+            correctFace
+            (
+                Cf[facei], magGrad[facei],
+                2*cellRadius_[own]/Foam::sqrt(3.0),
+                lambda_[own], lambda_[mesh_.neighbour()[facei]], nf[facei]
+            );
+        }
+        // Coupled (processor, cyclic) faces: the same rule from either side
+        forAll(mesh_.boundary(), patchi)
+        {
+            const fvPatch& pp = mesh_.boundary()[patchi];
+            if (!pp.coupled()) continue;
+            const scalarField lN
+            (
+                lambda_.boundaryField()[patchi].patchNeighbourField()
+            );
+            const labelUList& fcl = pp.faceCells();
+            vectorField& nfb = nHatfv.boundaryFieldRef()[patchi];
+            forAll(fcl, i)
+            {
+                correctFace
+                (
+                    pp.Cf()[i], magGradf.boundaryField()[patchi][i],
+                    2*cellRadius_[fcl[i]]/Foam::sqrt(3.0),
+                    lambda_[fcl[i]], lN[i], nfb[i]
+                );
+            }
         }
     }
 
@@ -2366,36 +2591,61 @@ Foam::resolvedCoupling::surfaceTensionForce
         // over interface point neighbours). Keeps a uniform mu uniform, so
         // the discrete equilibrium is unchanged; removes cell-scale noise
         // that a moving interface keeps re-exciting.
+        if (nMuSmooth_ > 0)
         {
-            const labelListList& cP = mesh_.cellPoints();
-            const labelListList& pC = mesh_.pointCells();
+            // Point-neighbour stencil across processor and cyclic
+            // boundaries (zoneDistribute): identical in serial and parallel
             const volVectorField& fnS =
                 mesh_.lookupObject<reconstructionSchemes>
                 (
                     "reconstructionScheme"
                 ).normal();
+            volScalarField flag
+            (
+                IOobject("muFlag", mesh_.time().timeName(), mesh_),
+                mesh_,
+                dimensionedScalar(dimless, Zero),
+                fvPatchFieldBase::zeroGradientType()
+            );
+            volScalarField wS
+            (
+                IOobject("muW", mesh_.time().timeName(), mesh_),
+                mesh_,
+                dimensionedScalar(dimless, Zero),
+                fvPatchFieldBase::zeroGradientType()
+            );
+            forAll(mu, celli)
+            {
+                // Not near particles: the contact-angle information in mu
+                // there must stay local (smoothing it pins the contact line)
+                flag[celli] = (known[celli] && owner_[celli] < 0) ? 1 : 0;
+                wS[celli] = mag(fnS[celli]);
+            }
+            boolList zoneS(mesh_.nCells(), false);
+            forAll(zoneS, celli) zoneS[celli] = (flag[celli] > 0.5);
+            zoneDistribute& exchange = zoneDistribute::New(mesh_);
+            exchange.setUpCommforZone(zoneS, true);
+            const labelListList& gSt = exchange.getStencil();
+            const Map<scalar> mapF(exchange.getDatafromOtherProc(zoneS, flag));
+            const Map<scalar> mapW(exchange.getDatafromOtherProc(zoneS, wS));
             for (label it = 0; it < nMuSmooth_; ++it)
             {
+                const Map<scalar> mapMu
+                (
+                    exchange.getDatafromOtherProc(zoneS, muCap_)
+                );
                 scalarField muNew(mu);
-                labelHashSet seenS;
                 forAll(mu, celli)
                 {
-                    // Not near particles: the contact-angle information in
-                    // mu there must stay local (smoothing it pins the
-                    // contact line)
-                    if (!known[celli] || owner_[celli] >= 0) continue;
-                    seenS.clear();
+                    if (!zoneS[celli]) continue;
                     scalar sw = 0, sm = 0;
-                    for (const label pi : cP[celli])
+                    for (const label gIdx : gSt[celli])
                     {
-                        for (const label cj : pC[pi])
+                        if (exchange.getValue(flag, mapF, gIdx) > 0.5)
                         {
-                            if (known[cj] && owner_[cj] < 0 && seenS.insert(cj))
-                            {
-                                const scalar w = mag(fnS[cj]);
-                                sw += w;
-                                sm += w*mu[cj];
-                            }
+                            const scalar w = exchange.getValue(wS, mapW, gIdx);
+                            sw += w;
+                            sm += w*exchange.getValue(muCap_, mapMu, gIdx);
                         }
                     }
                     if (sw > VSMALL) muNew[celli] = sm/sw;
@@ -2556,29 +2806,39 @@ Foam::resolvedCoupling::surfaceTensionForce
         // known point neighbours (constant along interface normals to first
         // order). Beyond the band alpha_f is 0 or 1, where the force is zero
         // or a pure gradient.
+        // Same weighting as a point-neighbour loop (a neighbour counts once
+        // per shared point), with the point sums synchronised over
+        // processor and cyclic points
         const labelListList& cellPoints = mesh_.cellPoints();
         const labelListList& pointCells = mesh_.pointCells();
         for (label layer = 0; layer < nMuLayers_; ++layer)
         {
+            scalarField pS(mesh_.nPoints(), Zero), pN(mesh_.nPoints(), Zero);
+            forAll(pointCells, pi)
+            {
+                for (const label cj : pointCells[pi])
+                {
+                    if (known[cj])
+                    {
+                        pS[pi] += mu[cj];
+                        pN[pi] += 1;
+                    }
+                }
+            }
+            syncTools::syncPointList(mesh_, pS, plusEqOp<scalar>(), scalar(0));
+            syncTools::syncPointList(mesh_, pN, plusEqOp<scalar>(), scalar(0));
             boolList newKnown(known);
             scalarField newMu(mu);
             forAll(mu, celli)
             {
                 if (known[celli]) continue;
-                scalar s = 0;
-                label n = 0;
+                scalar s = 0, n = 0;
                 for (const label pi : cellPoints[celli])
                 {
-                    for (const label cj : pointCells[pi])
-                    {
-                        if (known[cj])
-                        {
-                            s += mu[cj];
-                            ++n;
-                        }
-                    }
+                    s += pS[pi];
+                    n += pN[pi];
                 }
-                if (n)
+                if (n > 0.5)
                 {
                     newMu[celli] = s/n;
                     newKnown[celli] = true;
@@ -2602,6 +2862,22 @@ Foam::resolvedCoupling::surfaceTensionForce
                 if (mag(ph[facei]) > 1e-9*magSf[facei])
                 {
                     af[facei] = min(max(ap[facei]/ph[facei], 0.0), 1.0);
+                }
+            }
+            // Coupled faces (the flux values agree on both sides)
+            forAll(mesh_.boundary(), patchi)
+            {
+                const fvPatch& pp = mesh_.boundary()[patchi];
+                if (!pp.coupled()) continue;
+                const scalarField& apb = alphaPhiPtr_->boundaryField()[patchi];
+                const scalarField& phb = phiPtr_->boundaryField()[patchi];
+                scalarField& afb = tAf.ref().boundaryFieldRef()[patchi];
+                forAll(afb, i)
+                {
+                    if (mag(phb[i]) > 1e-9*pp.magSf()[i])
+                    {
+                        afb[i] = min(max(apb[i]/phb[i], 0.0), 1.0);
+                    }
                 }
             }
         }
@@ -2723,15 +2999,32 @@ Foam::resolvedCoupling::surfaceTensionForce
             // phiRef = uRef |Sf| (uRef: hybridVelocity, default 1e-3 m/s)
             const scalarField& ap = alphaPhiPtr_->primitiveField();
             const scalarField& ph = phiPtr_->primitiveField();
-            forAll(af, facei)
+            auto blend = [&]
+            (
+                const scalar a, const scalar p, const scalar mS, scalar& f
+            )
             {
-                const scalar pr = hybridU_*magSf[facei];
-                const scalar w = sqr(ph[facei])/(sqr(ph[facei]) + sqr(pr));
+                const scalar pr = hybridU_*mS;
+                const scalar w = sqr(p)/(sqr(p) + sqr(pr));
                 if (w > 1e-6)
                 {
-                    const scalar aAdv =
-                        min(max(ap[facei]/ph[facei], 0.0), 1.0);
-                    af[facei] = w*aAdv + (1 - w)*af[facei];
+                    f = w*min(max(a/p, 0.0), 1.0) + (1 - w)*f;
+                }
+            };
+            forAll(af, facei)
+            {
+                blend(ap[facei], ph[facei], magSf[facei], af[facei]);
+            }
+            forAll(mesh_.boundary(), patchi)
+            {
+                const fvPatch& pp = mesh_.boundary()[patchi];
+                if (!pp.coupled()) continue;
+                const scalarField& apb = alphaPhiPtr_->boundaryField()[patchi];
+                const scalarField& phb = phiPtr_->boundaryField()[patchi];
+                scalarField& afb = tAf.ref().boundaryFieldRef()[patchi];
+                forAll(afb, i)
+                {
+                    blend(apb[i], phb[i], pp.magSf()[i], afb[i]);
                 }
             }
         }
@@ -3318,6 +3611,56 @@ void Foam::resolvedCoupling::correctSolidFaceTransport(volScalarField& alpha1)
         a[fc] += sgn*dAP*dt/V[fc];
         dLiq += sgn*dAP*dt;
         alphaPhi[facei] = newAP;
+    }
+    // Coupled (processor, cyclic) faces: each side updates its own cell and
+    // its own copy of the face flux, with the neighbour's solid flag and
+    // old alpha
+    {
+        volScalarField solidF
+        (
+            IOobject("solidF", mesh_.time().timeName(), mesh_),
+            mesh_,
+            dimensionedScalar(dimless, Zero),
+            fvPatchFieldBase::zeroGradientType()
+        );
+        forAll(lam, c) solidF[c] = solid(c) ? 1 : 0;
+        solidF.correctBoundaryConditions();
+        surfaceScalarField::Boundary& apB = alphaPhi.boundaryFieldRef();
+        forAll(mesh_.boundary(), patchi)
+        {
+            const fvPatch& pp = mesh_.boundary()[patchi];
+            if (!pp.coupled()) continue;
+            const scalarField sN
+            (
+                solidF.boundaryField()[patchi].patchNeighbourField()
+            );
+            const scalarField a0N
+            (
+                alpha1.oldTime().boundaryField()[patchi].patchNeighbourField()
+            );
+            const scalarField& phb = phi.boundaryField()[patchi];
+            const labelUList& fcl = pp.faceCells();
+            forAll(fcl, i)
+            {
+                const label o = fcl[i];
+                const bool so = solid(o), sn = (sN[i] > 0.5);
+                if (so == sn) continue;
+                const scalar F = phb[i];
+                if (so && F > 0)
+                {
+                    // Into the neighbour (it updates its cell)
+                    apB[patchi][i] = F*a0N[i];
+                }
+                else if (sn && F < 0)
+                {
+                    const scalar newAP = F*a0[o];
+                    const scalar dAP = newAP - apB[patchi][i];
+                    a[o] -= dAP*dt/V[o];
+                    dLiq -= dAP*dt;
+                    apB[patchi][i] = newAP;
+                }
+            }
+        }
     }
     a = min(max(a, scalar(0)), scalar(1));
     alpha1.correctBoundaryConditions();

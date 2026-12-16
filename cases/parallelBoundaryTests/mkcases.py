@@ -11,13 +11,22 @@ cyclic pair on one processor (preservePatches).
   contact   two 2 mm steel spheres, the upper one falls onto the lower one
             across the cyclic plane (x = -9.9 and +9.9 mm, period 20 mm):
             the periodic centre distance must not drop below 2 mm.
-  kernel    one 2 mm steel sphere (unresolved, d/h = 1) settling at x = 0
+  kernel    one 2 mm steel sphere (unresolved, d/h = 1) settling at x = 0.05
             (processor boundary in parallel) or x = -9.95 mm (on the cyclic
             plane), box filled with water (a free surface on this 2 mm mesh
             sloshes at start-up and makes the flow position dependent):
             z(t) must not depend on where the sphere is.
-  resolved  one 4 mm glass sphere (resolved IB, d/h = 8) settling at x = 0
+  resolved  one 4 mm glass sphere (resolved IB, d/h = 8) settling at x = 0.05
             or x = -5.95 mm (on the cyclic plane, period 12 mm).
+  The 'centre' and 'plane' positions sit at the same offset (0.05 mm) from a
+  mesh face, so they differ only by where the boundaries are. Serial runs
+  (except contact) restart after the first steps exactly like the parallel
+  ones (inject in serial, then decompose), because a restart itself changes
+  the resolved results slightly.
+  surface   the same sphere starting half immersed in the free surface
+            (water to 12 mm): contact-angle extrapolation, curvature,
+            capillary potential, slip cells and probes all act across the
+            processor and cyclic planes.
 
 Usage: mkcases.py <outdir>     (writes <outdir>/<family>_<pos>_<run>/)
 """
@@ -33,11 +42,14 @@ FAM = {
     "contact": dict(L=10, H=30, W=25, n=(10, 10, 15), d=0.002, rho=7800,
                     pts={"plane": [(-9.9, 0, 1.2), (9.9, 0, 6.0)]}, T=0.12),
     "kernel": dict(L=10, H=30, W=30, n=(10, 10, 15), d=0.002, rho=7800,
-                   pts={"centre": [(0.0, 0, 20.0)],
+                   pts={"centre": [(0.05, 0, 20.0)],
                         "plane": [(-9.95, 0, 20.0)]}, T=0.15),
     "resolved": dict(L=6, H=16, W=14, n=(24, 24, 32), d=0.004, rho=2500,
-                     pts={"centre": [(0.0, 0, 8.0)],
+                     pts={"centre": [(0.05, 0, 8.0)],
                           "plane": [(-5.95, 0, 8.0)]}, T=0.05),
+    "surface": dict(L=6, H=16, W=12, n=(24, 24, 32), d=0.004, rho=2500,
+                    pts={"centre": [(0.05, 0, 12.0)],
+                         "plane": [(-5.95, 0, 12.0)]}, T=0.04),
 }
 RUNS = {"S": 1, "P": 2, "pp": 2}
 
@@ -90,6 +102,11 @@ for fam, c in FAM.items():
             kc = os.path.join(case, "constant/kinematicCloudProperties")
             sub(kc, r"value 0\.002;", "value %g;" % c["d"])
             sub(kc, r"contactPatches\s*\(inlet\);", "contactPatches ();")
+            # Periodic planes split between processors need the corrected
+            # PLIC-RDF reconstruction (OpenFOAM v2606 plicRDF is wrong across
+            # processorCyclic patches; the solver stops if it is used there)
+            sub(os.path.join(case, "system/fvSolution"),
+                r"reconstructionScheme plicRDF;", "reconstructionScheme plicRDFperiodic;")
             rc = os.path.join(case, "constant/resolvedCouplingProperties")
             sub(rc, r"^clearPatches.*", "clearPatches        ();")
             sub(rc, r"^particleDensities.*",
@@ -110,7 +127,7 @@ for fam, c in FAM.items():
                         "rm -rf 0 && cp -r 0.orig 0\n"
                         "blockMesh > log.blockMesh 2>&1\nsetFields > log.setFields 2>&1\n"
                         "SOLVER=${SOLVER:-demInterFoam}\n")
-                if nproc == 1:
+                if nproc == 1 and fam == "contact":
                     f.write("$SOLVER > log.demInterFoam 2>&1\n")
                 else:
                     # inject in serial (particle ids), then decompose
@@ -118,7 +135,9 @@ for fam, c in FAM.items():
                             "sed -i -e 's/^endTime .*/endTime 0.0002;/' -e 's/^writeInterval .*/writeInterval 0.0002;/' system/controlDict\n"
                             "$SOLVER > log.demInterFoam.serial 2>&1\n"
                             "sed -i -e \"s/^endTime .*/endTime $T;/\" -e \"s/^writeInterval .*/writeInterval $T;/\" system/controlDict\n"
-                            "decomposePar -force -latestTime > log.decomposePar 2>&1\n"
-                            "mpirun -np %d $SOLVER -parallel > log.demInterFoam 2>&1\n" % nproc)
+                            + ("decomposePar -force -latestTime > log.decomposePar 2>&1\n"
+                               "mpirun -np %d $SOLVER -parallel > log.demInterFoam 2>&1\n" % nproc
+                               if nproc > 1 else
+                               "$SOLVER > log.demInterFoam 2>&1\n"))
             os.chmod(os.path.join(case, "Allrun"), 0o755)
             print(case)
