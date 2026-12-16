@@ -118,10 +118,45 @@ int main(int argc, char *argv[])
         #include "setDeltaT.H"
         #include "capillaryDeltaT.H"
 
+        // Particle Courant limit (resolved particles)
+        {
+            const scalar dtP = coupling.maxDeltaT();
+            if (runTime.deltaTValue() > dtP)
+            {
+                runTime.setDeltaT(dtP);
+            }
+        }
+
 
         ++runTime;
 
         Info<< "Time = " << runTime.timeName() << nl << endl;
+
+        // --- Particles module (libdemModules resolvedCoupling, as in
+        //     demInterFoam): DEM step, solid fraction, contact-angle
+        //     extrapolation of alpha into the particles
+        coupling.moveParticles();
+        coupling.updateSolidFraction();
+        coupling.updateFluidFraction(U, mixture.mu()());
+        if (coupling.unresolvedActive())
+        {
+            FatalErrorInFunction
+                << "unresolved (point-particle) coupling is not yet available"
+                << " in compressibleDemInterFoam; use demInterFoam"
+                << exit(FatalError);
+        }
+        coupling.extrapolateAlpha(alpha1);
+        if (coupling.nParticles())
+        {
+            alpha2 = 1.0 - alpha1;
+            rho == alpha1*rho1 + alpha2*rho2;
+            // Extrapolation rewrites alpha (and rho) without a mass flux:
+            // re-base the old-time density (see demInterFoam)
+            if (coupling.syncRhoOld())
+            {
+                rho.oldTime() == rho;
+            }
+        }
 
         #include "phaseChange.H"
         #include "holdDrop.H"
@@ -203,6 +238,22 @@ int main(int argc, char *argv[])
                 turbulence.correct();
             }
         }
+
+        // --- Rigid-body forcing, particle force/torque
+        coupling.correctVelocity(U, phi, p_rgh);
+        K = 0.5*magSqr(U);
+        if (coupling.nParticles())
+        {
+            // The rigid-body correction/projection changes U and phi after
+            // pEqn set the face velocity: refresh Uf so next step's ddtCorr
+            // (Rhie-Chow) term sees the corrected fluxes
+            Uf = fvc::interpolate(U);
+            surfaceVectorField n(mesh.Sf()/mesh.magSf());
+            Uf += n*(fvc::absolute(phi, U)/mesh.magSf() - (n & Uf));
+        }
+        mu = mixture.mu();
+        coupling.info();
+        coupling.logEnergy(U);
 
         runTime.write();
 

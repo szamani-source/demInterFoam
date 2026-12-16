@@ -688,6 +688,12 @@ public:
         //  alphaPhi after the advection step.
         void correctSolidFaceTransport(volScalarField& alpha1);
 
+        //- Number of particles (all processors)
+        label nParticles() const
+        {
+            return particles_.size();
+        }
+
         bool syncRhoOld() const
         {
             return syncRhoOld_ && !particles_.empty();
