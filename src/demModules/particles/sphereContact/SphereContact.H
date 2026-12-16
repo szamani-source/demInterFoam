@@ -83,6 +83,10 @@ class SphereContact
         label nSteps_;
         scalar etaFactor_;
 
+        //- Particle-particle contacts (false: walls only, e.g. with the
+        //  MP-PIC packing stress taking their place). Default true
+        bool particleContacts_;
+
         //- Wall (and contactPatches) faces of the whole mesh, triangulated
         autoPtr<triSurface> wallSurf_;
         autoPtr<triSurfaceSearch> wallSearch_;
@@ -452,6 +456,13 @@ public:
             )
         ),
         etaFactor_(0),
+        particleContacts_
+        (
+            this->coeffDict().template getOrDefault<bool>
+            (
+                "particleContacts", true
+            )
+        ),
         periodic_(owner.mesh())
     {
         const scalar le = Foam::log(max(e_, scalar(1e-6)));
@@ -467,6 +478,7 @@ public:
         mu_(cm.mu_),
         nSteps_(cm.nSteps_),
         etaFactor_(cm.etaFactor_),
+        particleContacts_(cm.particleContacts_),
         periodic_(cm.owner().mesh())
     {
         buildTree();
@@ -522,7 +534,7 @@ public:
                 possible = true;
             }
         }
-        if (!possible)
+        if (!possible && particleContacts_)
         {
             scalar dMax = 0;
             for (const auto* p : ps) dMax = max(dMax, p->d());
@@ -546,6 +558,7 @@ public:
         }
 
         // Referred parcels near processor boundaries (collective)
+        if (particleContacts_)
         {
             scalar dMax = 0;
             for (const auto* p : ps) dMax = max(dMax, p->d());
@@ -587,6 +600,7 @@ public:
         // Particle-particle (bin grid)
         std::vector<typename CloudType::parcelType*> ps;
         for (auto& p : cloud) ps.push_back(&p);
+        if (particleContacts_)
         forNearPairs
         (
             ps, 0,
@@ -617,6 +631,7 @@ public:
         );
 
         // Real-referred pairs: force on the real parcel only
+        if (particleContacts_)
         {
             scalar dMax = 0;
             for (const auto* p : ps) dMax = max(dMax, p->d());
