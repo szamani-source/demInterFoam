@@ -56,7 +56,7 @@ def main():
         # control
         endTime=0.1, dt=1e-4, writeInterval=0.01, maxCo=0.2, adjust=False,
         g=0.0, evap={}, nCorr=2, nOuter=1, YoutletFixed=False, ToutletFixed=False,
-        gasMix=False, Uinf=0.0, Lu=5e-4, Ld=1e-3, Ls=5e-4, nUp=14, nDown=20, nSide=14, hold={}, nyz=4, nProcs=1, decomp='simple (2 1 1)', preserveCyclic=False, WV=18.015, cpV=1880.0, muV=1.15e-5, kV=0.022,
+        gasMix=False, Uinf=0.0, Lu=5e-4, Ld=1e-3, Ls=5e-4, nUp=14, nDown=20, nSide=14, hold={}, nyz=4, Lb=1e-4, nb=32, xd=0.0, recon='plicRDF', nProcs=1, decomp='simple (2 1 1)', preserveCyclic=False, WV=18.015, cpV=1880.0, muV=1.15e-5, kV=0.022,
     )
     P.update(json.loads(args.json))
     d = args.dir
@@ -104,6 +104,31 @@ def main():
         """
         walls = ['wall']; outlets = ['outlet']; empties = []; wedges = []; syms = []; inlets = []
         cycs = ['y0', 'y1', 'z0', 'z1']
+    elif args.geom == 'pbox3D':
+        R = P['R']
+        # fully periodic cube of side Lb (nb cells) centred on the origin, drop
+        # of radius R at the centre, uniform initial velocity (Uinf 0 0)
+        a = P['Lb']/2
+        w(f'{d}/system/blockMeshDict', 'dictionary', 'blockMeshDict', f"""
+        scale 1;
+        vertices ( ({-a} {-a} {-a}) ({a} {-a} {-a}) ({a} {a} {-a}) ({-a} {a} {-a})
+                   ({-a} {-a} {a}) ({a} {-a} {a}) ({a} {a} {a}) ({-a} {a} {a}) );
+        blocks ( hex (0 1 2 3 4 5 6 7) ({P['nb']} {P['nb']} {P['nb']}) simpleGrading (1 1 1) );
+        boundary
+        (
+            x0 {{ type cyclic; neighbourPatch x1; faces ((0 4 7 3)); }}
+            x1 {{ type cyclic; neighbourPatch x0; faces ((1 2 6 5)); }}
+            y0 {{ type cyclic; neighbourPatch y1; faces ((0 1 5 4)); }}
+            y1 {{ type cyclic; neighbourPatch y0; faces ((3 7 6 2)); }}
+            z0 {{ type cyclic; neighbourPatch z1; faces ((0 3 2 1)); }}
+            z1 {{ type cyclic; neighbourPatch z0; faces ((4 5 6 7)); }}
+        );
+        """)
+        alphaInit = f"""
+        field alpha.water; type sphere; origin ({P['xd']} 0 0); radius {R}; scale 1;
+        """
+        walls = []; outlets = []; empties = []; wedges = []; syms = []; inlets = []
+        cycs = ['x0', 'x1', 'y0', 'y1', 'z0', 'z1']
     elif args.geom == 'stream3D':
         # quarter domain around the drop in a uniform stream along +x;
         # symmetry planes y=0 and z=0, slip (symmetry) lateral walls
@@ -290,7 +315,7 @@ def main():
         "alpha.water.*"
         {{
             nAlphaCorr 2; nAlphaSubCycles 1; cAlpha 1;
-            reconstructionScheme plicRDF; isoFaceTol 1e-8; surfCellTol 1e-8;
+            reconstructionScheme {P['recon']}; isoFaceTol 1e-8; surfCellTol 1e-8;
             nAlphaBounds 3; snapTol 1e-12; clip true;
         }}
         "pcorr.*" {{ solver PCG; preconditioner DIC; tolerance 1e-8; relTol 0; }}

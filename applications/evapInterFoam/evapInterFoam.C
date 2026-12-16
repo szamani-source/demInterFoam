@@ -63,6 +63,7 @@ Description
 #include "rhoReactionThermo.H"
 #include "basicSpecieMixture.H"
 #include "waterProperties.H"
+#include "capillaryForce.H"
 
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
@@ -85,6 +86,7 @@ int main(int argc, char *argv[])
     #include "initContinuityErrs.H"
     #include "createDyMControls.H"
     #include "createFields.H"
+    #include "refreshCoupledPatches.H"
     #include "createUf.H"
     #include "CourantNo.H"
     #include "setInitialDeltaT.H"

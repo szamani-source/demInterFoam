@@ -13,7 +13,7 @@
     surfaceScalarField phig
     (
         (
-            mixture.surfaceTensionForce()
+            surfaceTensionForce()
           - ghf*fvc::snGrad(rho)
         )*rAUf*mesh.magSf()
     );
@@ -130,8 +130,9 @@
 
         if (pimple.finalNonOrthogonalIter())
         {
-            p = max(p_rgh + (alpha1*rho1 + alpha2*rho2)*gh, pMin);
-            p_rgh = p - (alpha1*rho1 + alpha2*rho2)*gh;
+            const volScalarField aMu(alphaMu());
+            p = max(p_rgh + (alpha1*rho1 + alpha2*rho2)*gh + aMu, pMin);
+            p_rgh = p - (alpha1*rho1 + alpha2*rho2)*gh - aMu;
 
             dgdt =
             (
@@ -163,7 +164,7 @@
     rho = alpha1*rho1 + alpha2*rho2;
 
     // Correct p_rgh for consistency with p and the updated densities
-    p_rgh = p - rho*gh;
+    p_rgh = p - rho*gh - alphaMu();
     p_rgh.correctBoundaryConditions();
 
     K = 0.5*magSqr(U);

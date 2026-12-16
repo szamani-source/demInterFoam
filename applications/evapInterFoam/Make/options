@@ -1,4 +1,6 @@
 EXE_INC = \
+    -Iperiodic \
+    -IplicRDFperiodic \
     -I. \
     -I$(FOAM_SOLVERS)/multiphase/VoF \
     -I$(FOAM_SOLVERS)/multiphase/compressibleInterFoam/twoPhaseMixtureThermo \

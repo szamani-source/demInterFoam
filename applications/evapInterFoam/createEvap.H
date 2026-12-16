@@ -184,6 +184,22 @@ scalar holdG = holdGI;
 scalar holdXold = -GREAT;
 scalar holdU = 0;
 const vector gBase(g.value());
+// mode force: hold the drop with a body force in a fixed stream (terminal-
+// velocity frame). mode frame: the domain is the frame of the drop; the frame
+// velocity Vf(t) follows the drop, the inlet air velocity is Uair - Vf and every
+// cell feels the frame acceleration -dVf/dt (via g). Exact for any smooth Vf(t).
+const word holdMode(holdDict.getOrDefault<word>("mode", "force"));
+const bool holdFrame = (holdMode == "frame");
+const scalar holdUair = holdDict.getOrDefault<scalar>("Uair", 0);
+scalar holdVf = holdDict.getOrDefault<scalar>("Vf0", 0);
+const label holdInlet =
+    holdFrame
+  ? mesh.boundaryMesh().findPatchID(holdDict.get<word>("inletPatch"))
+  : -1;
+if (holdFrame && holdInlet < 0)
+{
+    FatalErrorInFunction << "holdDrop: inletPatch not found" << exit(FatalError);
+}
 
 // Capillary time-step limit (capillaryDeltaT.H)
 const scalar capillaryDtCoeff = evapProperties.getOrDefault<scalar>("capillaryDtCoeff", 1.0);
@@ -226,3 +242,23 @@ scalarField hCell(mesh.nCells(), GREAT);
 }
 Info<< "Capillary time-step limit: sigma = " << sigmaDt
     << ", coefficient " << capillaryDtCoeff << endl;
+
+// Surface tension (capillaryForce.H, ported from demInterFoam):
+// curvature paraboloid|stock, surfaceForce potential|csf
+evapCapillaryForce capillary(alpha1, evapProperties, sigmaDt);
+const bool ownSurfaceTension =
+    (capillary.curvature() == "paraboloid" && sigmaDt > 0);
+auto surfaceTensionForce = [&]() -> tmp<surfaceScalarField>
+{
+    if (!ownSurfaceTension)
+    {
+        return mixture.surfaceTensionForce();
+    }
+    return capillary.force();
+};
+// alpha*mu, the part of the physical pressure carried outside p_rgh by the
+// potential form (zero otherwise)
+auto alphaMu = [&]() -> tmp<volScalarField>
+{
+    return capillary.alphaMu();
+};

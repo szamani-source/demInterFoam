@@ -34,7 +34,22 @@ if (holdDropActive)
         const_cast<meshObjects::gravity&>(g).value() = gBase + holdG*holdDir;
         gh = (g & mesh.C()) - ghRef;
         ghf = (g & mesh.Cf()) - ghRef;
-        Info<< "holdDrop: x = " << xd << " u = " << ud << " g = " << holdG
-            << " liquidMass = " << M << endl;
+        if (holdFrame)
+        {
+            // frame acceleration af = -holdG; drop lab velocity = Vf + ud
+            holdVf -= holdG*dt;
+            U.boundaryFieldRef()[holdInlet] ==
+                (holdUair - holdVf)*holdDir
+              + (U.boundaryField()[holdInlet] - (U.boundaryField()[holdInlet] & holdDir)*holdDir);
+            Info<< "dropFrame: x = " << xd << " u = " << ud << " af = " << -holdG
+                << " Vframe = " << holdVf << " Vdrop = " << holdVf + ud
+                << " Urel = " << holdUair - holdVf - ud
+                << " liquidMass = " << M << endl;
+        }
+        else
+        {
+            Info<< "holdDrop: x = " << xd << " u = " << ud << " g = " << holdG
+                << " liquidMass = " << M << endl;
+        }
     }
 }
