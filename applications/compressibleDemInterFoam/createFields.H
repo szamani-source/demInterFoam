@@ -141,6 +141,9 @@ volScalarField mu
 Info<< "Constructing kinematicCloud" << endl;
 basicKinematicCollidingCloud kinematicCloud("kinematicCloud", rho, U, mu, g);
 resolvedCoupling coupling(mesh, kinematicCloud, rho, g);
+
+// Fluid-fraction face values (unresolved / point-particle coupling)
+surfaceScalarField alphacf("alphacf", fvc::interpolate(coupling.alphac()));
 coupling.setAdvectionFluxes(advector.alphaPhi(), phi);
 
 #include "createEvap.H"

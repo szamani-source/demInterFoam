@@ -138,12 +138,13 @@ int main(int argc, char *argv[])
         coupling.moveParticles();
         coupling.updateSolidFraction();
         coupling.updateFluidFraction(U, mixture.mu()());
-        if (coupling.unresolvedActive())
+        alphacf = fvc::interpolate(coupling.alphac());
+        if (coupling.unresolvedActive() && (solveEnergy || evapActive))
         {
             FatalErrorInFunction
-                << "unresolved (point-particle) coupling is not yet available"
-                << " in compressibleDemInterFoam; use demInterFoam"
-                << exit(FatalError);
+                << "heat transfer and evaporation are not yet available with"
+                << " unresolved (point) particles: set solveEnergy false and"
+                << " evaporation false" << exit(FatalError);
         }
         coupling.extrapolateAlpha(alpha1);
         if (coupling.nParticles())
@@ -223,14 +224,30 @@ int main(int argc, char *argv[])
 
             turbulence.correctPhasePhi();
 
-            #include "UEqn.H"
-            #include "TEqn.H"
-            #include "YEqn.H"
-
-            // --- Pressure corrector loop
-            while (pimple.correct())
+            if (coupling.unresolvedEnabled())
             {
-                #include "pEqn.H"
+                // Unresolved (point) particles: fluid-fraction weighted
+                // momentum and volume balance
+                #include "UEqnUnresolved.H"
+                #include "TEqn.H"
+                #include "YEqn.H"
+
+                while (pimple.correct())
+                {
+                    #include "pEqnUnresolved.H"
+                }
+            }
+            else
+            {
+                #include "UEqn.H"
+                #include "TEqn.H"
+                #include "YEqn.H"
+
+                // --- Pressure corrector loop
+                while (pimple.correct())
+                {
+                    #include "pEqn.H"
+                }
             }
 
             if (pimple.turbCorr())
@@ -241,6 +258,9 @@ int main(int argc, char *argv[])
 
         // --- Rigid-body forcing, particle force/torque
         coupling.correctVelocity(U, phi, p_rgh);
+        // Particle pressure force: demInterFoam's p convention (p_rgh + rho gh,
+        // without the capillary potential, which the module subtracts itself)
+        coupling.addUnresolvedForces(U, volScalarField("pDem", p_rgh + rho*gh));
         K = 0.5*magSqr(U);
         if (coupling.nParticles())
         {

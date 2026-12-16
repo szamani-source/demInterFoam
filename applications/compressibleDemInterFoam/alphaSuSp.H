@@ -41,6 +41,20 @@ volScalarField::Internal divU
   ? fvc::div(phi + mesh.phi())
   : fvc::div(phi)
 );
+if (coupling.unresolvedEnabled())
+{
+    // Unresolved particles: phi is the interstitial flux, so
+    //   div(phi) = D - (d(alphac)/dt + U.grad(alphac))/alphac
+    // with D the dilatation of the phases, D = (d(alphac)/dt
+    // + div(alphac_f phi))/alphac from the volume balance the pressure
+    // equation enforces (as demInterFoam: zero where alphac is uniform and
+    // the phases incompressible, apart from the pressure-solver residual)
+    const volScalarField& alphac = coupling.alphac();
+    divU =
+    (
+        (fvc::div(alphacf*phi) - (U & fvc::grad(alphac)))/alphac
+    )();
+}
 
 // Interface evaporation: sharp sink of liquid volume fraction
 forAll(alphaSink, celli)
