@@ -200,6 +200,7 @@ private:
     //  tree on their centres, for the curvature wall mirror (built once)
     mutable pointField wallFc_;
     mutable vectorField wallFn_;
+    mutable labelList wallSym_;
     mutable autoPtr<indexedOctree<treeDataPoint>> wallTree_;
 
     //- Cell curvature (written for post-processing)
@@ -349,6 +350,16 @@ private:
         //- Mirror fit points through walls (90 deg wall contact angle)
         bool wallMirror_;
     bool mirrorSymmetry_;
+
+    //- Remove the net capillary force (zeroNetCapillaryForce, default false):
+    //  a closed interface carries zero net surface-tension force, which the
+    //  discrete forms only satisfy up to curvature errors. The residual is
+    //  subtracted as a uniform force density on the interface band, in the
+    //  directions not normal to symmetry/wedge/empty patches.
+    bool zeroNetForce_;
+
+    //- Net capillary force removed in the last call (diagnostic)
+    mutable vector netForceRemoved_;
 
         //- Retraction of the solid-fraction sphere, in cells
         scalar retraction_;
@@ -653,6 +664,7 @@ public:
 
         //- Capillary potential mu = sigma K (surfaceForce potential; zero
         //  otherwise). Physical pressure = p_rgh + rho gh + alpha mu.
+        const vector& netCapillaryForceRemoved() const { return netForceRemoved_; }
         const volScalarField& capillaryPotential() const { return muCap_; }
 
         //- sigma from resolvedCouplingProperties, transportProperties or

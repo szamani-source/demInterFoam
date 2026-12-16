@@ -53,7 +53,8 @@ if (holdDropActive)
                     fvc::reconstruct(surfaceTensionForce()*mesh.magSf())
                     ().primitiveField()*V
                 );
-            Info<< "dropFrame: capillaryNetAccel = " << Fst/M << endl;
+            Info<< "dropFrame: capillaryNetAccel = " << Fst/M
+                << " removed = " << coupling.netCapillaryForceRemoved()/M << endl;
         }
         else
         {

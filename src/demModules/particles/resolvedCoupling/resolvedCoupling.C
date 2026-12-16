@@ -318,6 +318,8 @@ Foam::resolvedCoupling::resolvedCoupling
     paraboloidAlphaTol_(dict_.getOrDefault<scalar>("paraboloidAlphaTol", 0.05)),
     wallMirror_(dict_.getOrDefault<bool>("wallMirror", true)),
     mirrorSymmetry_(dict_.getOrDefault<bool>("mirrorSymmetryPlanes", true)),
+    zeroNetForce_(dict_.getOrDefault<bool>("zeroNetCapillaryForce", false)),
+    netForceRemoved_(Zero),
     retraction_
     (
         dict_.getOrDefault<scalar>
@@ -2050,6 +2052,45 @@ void Foam::resolvedCoupling::paraboloidCurvature
     const labelListList& gStencil = exchange.getStencil();
     const globalIndex& gNum = exchange.globalNumbering();
 
+    // The stencil also holds boundary faces (zoneDistribute numbers cells
+    // and boundary faces). On a symmetry plane their values are the facet
+    // data projected onto the plane: not interface points. They are left
+    // out; with mirrorSymmetryPlanes the exact mirror images replace them.
+    // Local index ranges of symmetry-plane faces on every processor:
+    List<labelPairList> symRanges(Pstream::nProcs());
+    {
+        DynamicList<labelPair> r;
+        for (const polyPatch& pp : mesh_.boundaryMesh())
+        {
+            if
+            (
+                isA<symmetryPlanePolyPatch>(pp) || isA<symmetryPolyPatch>(pp)
+            )
+            {
+                r.append
+                (
+                    labelPair
+                    (
+                        mesh_.nCells() + pp.start() - mesh_.nInternalFaces(),
+                        pp.size()
+                    )
+                );
+            }
+        }
+        symRanges[Pstream::myProcNo()] = r;
+        Pstream::allGatherList(symRanges);
+    }
+    auto isSymFace = [&](const label gIdx) -> bool
+    {
+        const label proci = gNum.whichProcID(gIdx);
+        const label l = gIdx - gNum.localStart(proci);
+        for (const labelPair& lp : symRanges[proci])
+        {
+            if (l >= lp.first() && l < lp.first() + lp.second()) return true;
+        }
+        return false;
+    };
+
     // Periodic images: a stencil cell seen across a cyclic or
     // processorCyclic patch arrives with untransformed coordinates. Shift it
     // by the combination of domain periods (bounding-box spans) that brings
@@ -2070,6 +2111,7 @@ void Foam::resolvedCoupling::paraboloidCurvature
         // processor boundary may come from a neighbour's wall face)
         DynamicList<point> fcL;
         DynamicList<vector> fnL;
+        DynamicList<label> fsL;
         for (const polyPatch& pp : mesh_.boundaryMesh())
         {
             // Walls (90 degree mirror) and, with mirrorSymmetryPlanes, symmetry
@@ -2082,23 +2124,30 @@ void Foam::resolvedCoupling::paraboloidCurvature
             {
                 fcL.append(pp.faceCentres()[i]);
                 fnL.append(pp.faceAreas()[i]/mag(pp.faceAreas()[i]));
+                fsL.append(isSym ? 1 : 0);
             }
         }
         List<pointField> allC(Pstream::nProcs());
         List<vectorField> allN(Pstream::nProcs());
         allC[Pstream::myProcNo()] = fcL;
         allN[Pstream::myProcNo()] = fnL;
+        List<labelList> allS(Pstream::nProcs());
+        allS[Pstream::myProcNo()] = fsL;
         Pstream::allGatherList(allC);
         Pstream::allGatherList(allN);
+        Pstream::allGatherList(allS);
         DynamicList<point> gC;
         DynamicList<vector> gN;
+        DynamicList<label> gS;
         forAll(allC, proci)
         {
             gC.append(allC[proci]);
             gN.append(allN[proci]);
+            gS.append(allS[proci]);
         }
         wallFc_ = gC;
         wallFn_ = gN;
+        wallSym_ = gS;
         treeBoundBox bb(boundBox(mesh_.points(), true));
         bb.inflate(1e-3);
         wallTree_.reset
@@ -2155,10 +2204,12 @@ void Foam::resolvedCoupling::paraboloidCurvature
         // contact-angle ghost points near particles
         DynamicList<point> pts;
         DynamicList<scalar> wts;
+        // Centre of the cell each fit point comes from (symmetry images)
+        DynamicList<point> src;
         const label gSelf = gNum.toGlobal(celli);
         for (const label gIdx : gStencil[celli])
         {
-            if (gIdx == gSelf)
+            if (gIdx == gSelf || isSymFace(gIdx))
             {
                 continue;
             }
@@ -2195,6 +2246,7 @@ void Foam::resolvedCoupling::paraboloidCurvature
             {
                 pts.append(exchange.getValue(fc, mapCentre, gIdx) + best);
             }
+            src.append(Cj + best);
             wts.append(Foam::pow(mag(nj), 0.25));
         }
 
@@ -2236,8 +2288,10 @@ void Foam::resolvedCoupling::paraboloidCurvature
                 const vector e(Foam::sin(thetaP(k))*ns + Foam::cos(thetaP(k))*mt);
                 pts.append(q);
                 wts.append(w0);
+                src.append(q);
                 pts.append(q - h*e);
                 wts.append(w0);
+                src.append(q - h*e);
             }
         }
 
@@ -2276,9 +2330,21 @@ void Foam::resolvedCoupling::paraboloidCurvature
             if (planes.size())
             {
                 const scalar w0 = Foam::pow(mag(fn[celli]), 0.25);
+                // Reach of the cell's own stencil: a symmetry plane is an
+                // exact mirror, so its images stand for the cells the
+                // stencil would contain in the full domain, and only those
+                // (images beyond the reach widen the fit and bias K)
+                // (reach measured between cell centres)
+                scalar rMax = 0;
+                for (const point& p : src)
+                {
+                    rMax = max(rMax, mag(p - mesh_.C()[celli]));
+                }
+                rMax *= 1 + 1e-6;
                 const label n0 = pts.size();
                 pts.append(c0);
                 wts.append(w0);
+                src.append(mesh_.C()[celli]);
                 for (const label fi : planes)
                 {
                     const vector& nf = wallFn_[fi];
@@ -2286,8 +2352,19 @@ void Foam::resolvedCoupling::paraboloidCurvature
                     const label nP = pts.size();
                     for (label pj = 0; pj < nP; ++pj)
                     {
-                        pts.append(pts[pj] - 2*((pts[pj] - xf) & nf)*nf);
+                        const point img(pts[pj] - 2*((pts[pj] - xf) & nf)*nf);
+                        const point imgC(src[pj] - 2*((src[pj] - xf) & nf)*nf);
+                        if
+                        (
+                            wallSym_[fi]
+                         && mag(imgC - mesh_.C()[celli]) > rMax
+                        )
+                        {
+                            continue;
+                        }
+                        pts.append(img);
                         wts.append(wts[pj]);
+                        src.append(imgC);
                     }
                 }
                 // c0 itself is the origin of the fit, not a data point
@@ -3075,6 +3152,114 @@ Foam::resolvedCoupling::surfaceTensionForce
     }
 
     alphaPtr_ = &alpha1;
+
+    if (zeroNetForce_)
+    {
+        // Net force of a face force field as the momentum equation sees it
+        const scalarField& Vc = mesh_.V().field();
+        auto netForce = [&](const surfaceScalarField& f) -> vector
+        {
+            return gSum
+            (
+                fvc::reconstruct(f*mesh_.magSf())().primitiveField()*Vc
+            );
+        };
+        // Correction basis: G_k = (e_k . n_f) w_f, w_f = h|snGrad(alpha)|
+        // (one across the interface, zero elsewhere)
+        const surfaceScalarField wf
+        (
+            mag(fvc::snGrad(alpha1))/mesh_.deltaCoeffs()
+        );
+        const surfaceVectorField nf(mesh_.Sf()/mesh_.magSf());
+        // Constrained directions: normals of symmetry/wedge patches, and
+        // the empty direction(s)
+        boolList freeDir(3, true);
+        const Vector<label>& solD = mesh_.solutionD();
+        for (direction k = 0; k < 3; ++k)
+        {
+            if (solD[k] < 0) freeDir[k] = false;
+        }
+        forAll(mesh_.boundaryMesh(), patchi)
+        {
+            const polyPatch& pp = mesh_.boundaryMesh()[patchi];
+            const bool sym =
+                isA<symmetryPlanePolyPatch>(pp) || isA<symmetryPolyPatch>(pp)
+             || pp.type() == "wedge";
+            if (!sym) continue;
+            vector nSum(Zero);
+            if (pp.size())
+            {
+                nSum = cmptMag(sum(pp.faceNormals())/pp.size());
+            }
+            // patches can be empty on this processor
+            reduce(nSum, maxOp<vector>());
+            for (direction k = 0; k < 3; ++k)
+            {
+                if (nSum[k] > 0.5) freeDir[k] = false;
+            }
+        }
+        const vector Fnet(netForce(tF()));
+        // M_jk = net_j(G_k): solve M c = Fnet over the free directions
+        List<label> dirs;
+        for (direction k = 0; k < 3; ++k)
+        {
+            if (freeDir[k]) dirs.append(k);
+        }
+        const label nd = dirs.size();
+        if (nd)
+        {
+            PtrList<surfaceScalarField> G(nd);
+            SquareMatrix<scalar> M(nd, Zero);
+            scalarField rhs(nd);
+            forAll(dirs, a)
+            {
+                vector e(Zero);
+                e[dirs[a]] = 1;
+                G.set(a, new surfaceScalarField("Gk", (nf & e)*wf));
+                G[a].oriented() = tF().oriented();
+                const vector Na(netForce(G[a]));
+                forAll(dirs, b)
+                {
+                    M(b, a) = Na[dirs[b]];
+                }
+                rhs[a] = Fnet[dirs[a]];
+            }
+            // Small dense solve (Gauss elimination with partial pivoting)
+            scalarField cf(rhs);
+            SquareMatrix<scalar> A(M);
+            for (label i = 0; i < nd; ++i)
+            {
+                label p = i;
+                for (label r = i + 1; r < nd; ++r)
+                {
+                    if (mag(A(r, i)) > mag(A(p, i))) p = r;
+                }
+                if (mag(A(p, i)) < VSMALL) { cf = 0; break; }
+                if (p != i)
+                {
+                    for (label cI = 0; cI < nd; ++cI) Swap(A(i, cI), A(p, cI));
+                    Swap(cf[i], cf[p]);
+                }
+                for (label r = i + 1; r < nd; ++r)
+                {
+                    const scalar fct = A(r, i)/A(i, i);
+                    for (label cI = i; cI < nd; ++cI) A(r, cI) -= fct*A(i, cI);
+                    cf[r] -= fct*cf[i];
+                }
+            }
+            for (label i = nd - 1; i >= 0; --i)
+            {
+                for (label cI = i + 1; cI < nd; ++cI) cf[i] -= A(i, cI)*cf[cI];
+                cf[i] = mag(A(i, i)) > VSMALL ? cf[i]/A(i, i) : 0;
+            }
+            surfaceScalarField& F = tF.ref();
+            forAll(dirs, a)
+            {
+                F -= dimensionedScalar(F.dimensions(), cf[a])*G[a];
+            }
+            netForceRemoved_ = Fnet;
+        }
+    }
 
     if (contactLine_ || zeroCSFInSolid_)
     {
