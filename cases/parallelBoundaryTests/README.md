@@ -12,7 +12,7 @@ for c in <dir>/*; do $c/Allrun; done
 Box periodic in x (cyclic `left`/`right`), walls in y and at the bottom, open top. `_S` = serial;
 `_P` = 2 processors split at x = 0, so the processor boundary is at x = 0 and the cyclic pair becomes
 processorCyclic; `_pp` = 2 processors with the cyclic pair kept on one processor (preservePatches).
-`_Sold` = the same case run with the solver before the fix (commit 48e455f).
+`_Sold` = the same case run with the solver from before the boundary fixes (commit fd28b19).
 
 | Test | What it checks |
 |---|---|
