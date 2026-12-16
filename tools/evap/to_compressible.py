@@ -3,18 +3,21 @@
 parallelBoundaryTests particle cases), with constant phase densities
 (rhoConst), so both solvers can be compared on the same case:
 
-    python3 to_compressible.py <source case> <new case> [pAbs]
+    python3 to_compressible.py <source case> <new case> [pAbs] [--absolute]
 
 transportProperties (water/air: nu, rho; sigma) becomes thermophysicalProperties
-with rhoConst / hConst / const transport; p_rgh gets the absolute pressure
-pAbs (default 101325 Pa) added; T (300 K) and Yv (0) are added with
+with rhoConst / hConst / const transport; p_rgh stays a gauge pressure and
+constant/pRef holds the level pAbs (default 101325 Pa) (with --absolute,
+pAbs is added to p_rgh instead, no pRef); T (300 K) and Yv (0) are added with
 zeroGradient on non-coupled patches; evaporationProperties switches heat
 transfer and evaporation off. Allrun is copied with SOLVER set to
 compressibleDemInterFoam. Simple one-line-per-patch boundary files only."""
 import sys, os, re, shutil
 
-src, dst = sys.argv[1:3]
-pAbs = float(sys.argv[3]) if len(sys.argv) > 3 else 101325.0
+args = [a for a in sys.argv[1:] if not a.startswith('--')]
+gauge = '--absolute' not in sys.argv
+src, dst = args[:2]
+pAbs = float(args[2]) if len(args) > 2 else 101325.0
 if os.path.exists(dst):
     shutil.rmtree(dst)
 def ignore(d, names):
@@ -66,8 +69,14 @@ open(os.path.join(c, 'evaporationProperties'), 'w').write(
 # ---- 0.orig: absolute p_rgh, and p, T, Yv
 z = os.path.join(dst, '0.orig')
 prgh = open(os.path.join(z, 'p_rgh')).read()
-prgh = re.sub(r'uniform\s+0(\.0*)?\s*;', f'uniform {pAbs:g};', prgh)
-open(os.path.join(z, 'p_rgh'), 'w').write(prgh)
+if gauge:
+    # p_rgh stays a gauge pressure; the level goes in constant/pRef
+    open(os.path.join(c, 'pRef'), 'w').write(
+        hdr('pRef', 'uniformDimensionedScalarField')
+        + f"dimensions [1 -1 -2 0 0 0 0];\nvalue {pAbs:g};\n")
+else:
+    prgh = re.sub(r'uniform\s+0(\.0*)?\s*;', f'uniform {pAbs:g};', prgh)
+    open(os.path.join(z, 'p_rgh'), 'w').write(prgh)
 keep = ('cyclic', 'empty', 'symmetry', 'symmetryPlane', 'wedge', 'processor', 'cyclicAMI')
 
 def scalar_field(obj, dims, val, other):

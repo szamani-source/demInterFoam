@@ -71,6 +71,27 @@ mesh.setFluxRequired(alpha1.name());
 #include "readhRef.H"
 #include "gh.H"
 
+// Optional reference pressure, constant/pRef (as in OpenFOAM's buoyant
+// solvers): p_rgh is then a gauge pressure and
+//     p = p_rgh + rho gh + alpha mu + pRef.
+// Carrying the atmospheric level (1e5 Pa) inside p_rgh loses about five
+// digits in every pressure difference the solver forms (a settling resolved
+// sphere drifted sideways by 1% of its fall). Without the file pRef = 0 and
+// p_rgh is absolute, as before.
+const uniformDimensionedScalarField pRef
+(
+    IOobject
+    (
+        "pRef",
+        runTime.constant(),
+        mesh,
+        IOobject::READ_IF_PRESENT,
+        IOobject::NO_WRITE
+    ),
+    dimensionedScalar(dimPressure, Zero)
+);
+Info<< "Reference pressure pRef = " << pRef.value() << endl;
+
 
 // Mass flux
 // Initialisation does not matter because rhoPhi is reset after the

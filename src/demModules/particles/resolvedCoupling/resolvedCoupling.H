@@ -498,6 +498,9 @@ private:
     //- Probe force: extrapolate pressure and shear to the surface from
     //  two probes (at probeOffset and probeOffset + 1 cells)
     bool probeExtrapolate_;
+    //- Probe force: subtract the mean surface pressure (removes the
+    //  discretisation error of a uniform pressure level)
+    bool probeGaugePressure_;
 
     //- forceMethod auto: particle Reynolds numbers between which the force
     //  goes from the forcing sum (low Re) to the surface probe (high Re)

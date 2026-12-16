@@ -166,6 +166,7 @@ Foam::resolvedCoupling::resolvedCoupling
     inertiaForce_(dict_.getOrDefault<word>("inertiaForce", "moving")),
     probeOffset_(dict_.getOrDefault<scalar>("probeOffset", 1.5)),
     probeExtrapolate_(dict_.getOrDefault<bool>("probeExtrapolate", true)),
+    probeGaugePressure_(dict_.getOrDefault<bool>("probeGaugePressure", false)),
     blendRe_(dict_.getOrDefault<vector2D>("forceBlendRe", vector2D(10, 100))),
     surfaceOffset_(dict_.getOrDefault<scalar>("surfaceOffset", 1.5)),
     shellST_(dict_.getOrDefault<bool>("shellSurfaceTension", true)),
@@ -1765,6 +1766,17 @@ void Foam::resolvedCoupling::correctVelocity
             Pstream::listReduce(sUq, sumOp<vector>());
             Pstream::listReduce(cq, sumOp<scalar>());
             if (!Pstream::master()) continue;
+            // Surface pressures first, then the force. With
+            // probeGaugePressure the area-weighted mean surface pressure is
+            // subtracted: the discrete normals (Fibonacci points, skipped
+            // probes) do not sum to zero, so a uniform pressure level
+            // (absolute pressure in the compressible solver) would otherwise
+            // leave a spurious force |sum n dA| p. The mean does not change
+            // the exact closed-surface integral, and hydrostatic buoyancy
+            // (pressure varying over the surface) is kept
+            scalarList psurf(N, Zero);
+            List<vector> tsurf(N, Zero);
+            scalar pMeanA = 0, Ap = 0;
             for (label i = 0; i < N; ++i)
             {
                 if (cp[i] < 0.5) continue;
@@ -1798,7 +1810,18 @@ void Foam::resolvedCoupling::correctVelocity
                     );
                     tau = mp*a;
                 }
-                const vector t((-ps*n + tau)*dA);
+                psurf[i] = ps;
+                tsurf[i] = tau;
+                pMeanA += ps*dA;
+                Ap += dA;
+            }
+            const scalar pGauge =
+                (probeGaugePressure_ && Ap > 0) ? pMeanA/Ap : 0;
+            for (label i = 0; i < N; ++i)
+            {
+                if (cp[i] < 0.5) continue;
+                const vector n(normalI(i));
+                const vector t((-(psurf[i] - pGauge)*n + tsurf[i])*dA);
                 Fs[k] += t;
                 Ts[k] += ((R*n) ^ t);
             }
