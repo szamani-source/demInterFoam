@@ -65,7 +65,9 @@ error found in the baseline. Interface force models: capillary, added-mass impul
   At d/h = 10 the capillary effect is only ~30% of what it should be, so the contact-angle model is too weak or under-resolved. A d/h = 20 check was started.
 - Water entry at 2 m/s, theta = 20 deg: the free surface deforms and an air cavity forms. Duez (2007) says a hydrophilic sphere should
   NOT form a cavity below ~7 m/s. This is consistent with the weak contact-angle imposition, which makes the sphere act more hydrophobic.
-- Known issues: a velocity chatter of about ±0.015 m/s at rest on a wall (explicit IBM–contact feedback); contacts across processors not detected (fixed Dec 2026: referred particles in sphereContact);
+- Known issues: a velocity chatter of about ±0.015 m/s at rest on a wall (explicit IBM–contact feedback); contacts across processors not detected (fixed Dec 2026: referred particles in sphereContact); particles were not periodic across cyclic
+  patches (fixed Dec 2026: `periodic/periodicImages.H`, minimum-image distances in the IB, kernel and interface search, periodic ghost
+  images in sphereContact; tests in `cases/parallelBoundaryTests`);
   alpha overwriting inside particles is not exactly mass-conserving.
 - Next: (1) stronger and consistent contact-angle model (interface normal correction in the curvature next to the surface, plus
   extrapolation), checked at d/h = 20; (2) damp the IBM–contact chatter (implicit added-mass treatment); (3) water entry at 2 and 8 m/s

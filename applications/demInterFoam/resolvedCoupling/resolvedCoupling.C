@@ -267,6 +267,7 @@ Foam::resolvedCoupling::resolvedCoupling
     owner_(mesh.nCells(), -1),
     cellRadius_(mesh.nCells(), Zero),
     cellBb_(mesh.nCells()),
+    periodic_(mesh),
     unresolved_(dict_.getOrDefault<bool>("unresolved", false)),
     dhUnresolved_(dict_.getOrDefault<scalar>("dhUnresolved", 1.0)),
     dhResolved_(dict_.getOrDefault<scalar>("dhResolved", 5.0)),
@@ -592,7 +593,7 @@ void Foam::resolvedCoupling::updateSolidFraction()
         scalar Vfull = 0;
         forAll(C, celli)
         {
-            const vector dr(C[celli] - pk.x);
+            const vector dr(periodic_.minImage(C[celli] - pk.x));
             const scalar dist = mag(dr);
             const scalar rc = cellRadius_[celli];
 
@@ -613,7 +614,7 @@ void Foam::resolvedCoupling::updateSolidFraction()
                 // Signed distance to the sphere surface (positive inside)
                 for (const label pi : cellPts[celli])
                 {
-                    fPts[pi] = R - mag(pts[pi] - pk.x);
+                    fPts[pi] = R - mag(periodic_.minImage(pts[pi] - pk.x));
                 }
                 const label st = cutPtr->calcSubCell(celli, 0.0);
                 l = (st == 0) ? cutPtr->VolumeOfFluid()
@@ -644,7 +645,7 @@ void Foam::resolvedCoupling::updateSolidFraction()
                                     )
                                 )
                             );
-                            if (magSqr(s - pk.x) <= R*R)
+                            if (magSqr(periodic_.minImage(s - pk.x)) <= R*R)
                             {
                                 ++in;
                             }
@@ -723,7 +724,7 @@ void Foam::resolvedCoupling::updateSolidFraction()
         const label k = owner_[celli];
         if (k >= 0 && lam[celli] > 0)
         {
-            const vector r(C[celli] - particles_[k].x);
+            const vector r(periodic_.minImage(C[celli] - particles_[k].x));
             Ut[celli] = particles_[k].U + (particles_[k].omega ^ r);
         }
     }
@@ -807,7 +808,7 @@ Foam::resolvedCoupling::directForcing
             if (k < 0) continue;
             const particleInfo& pk = particles_[k];
             const scalar R = 0.5*pk.d;
-            const vector r(C[celli] - pk.x);
+            const vector r(periodic_.minImage(C[celli] - pk.x));
             const scalar dist = mag(r);
             const scalar h = Foam::cbrt(V[celli]);
             const vector Urig(pk.U + (pk.omega ^ r));
@@ -819,7 +820,7 @@ Foam::resolvedCoupling::directForcing
             else if (dist < R + reconstructBand_*h)
             {
                 const vector n(r/max(dist, VSMALL));
-                const point probe(pk.x + (dist + h)*n);
+                const point probe(periodic_.wrap(pk.x + (dist + h)*n));
                 const label cp = mesh_.findCell(probe);
                 if (cp < 0)
                 {
@@ -1077,7 +1078,7 @@ void Foam::resolvedCoupling::extrapolateAlphaImpl(volScalarField& alpha1)
         if (lam[celli] >= 0.5 && owner_[celli] >= 0)
         {
             solid.append(celli);
-            key.append(-mag(C[celli] - particles_[owner_[celli]].x));
+            key.append(-mag(periodic_.minImage(C[celli] - particles_[owner_[celli]].x)));
         }
     }
 
@@ -1282,7 +1283,7 @@ void Foam::resolvedCoupling::correctVelocity
         }
 
         const particleInfo& pk = particles_[k];
-        const vector r(C[celli] - pk.x);
+        const vector r(periodic_.minImage(C[celli] - pk.x));
         const vector Ut(pk.U + (pk.omega ^ r));
         const scalar mc = l*rho[celli]*V[celli];
 
@@ -1327,7 +1328,7 @@ void Foam::resolvedCoupling::correctVelocity
         forAll(lam, celli)
         {
             if (lam[celli] <= 0 || owner_[celli] != 0) continue;
-            const vector r(C[celli] - particles_[0].x);
+            const vector r(periodic_.minImage(C[celli] - particles_[0].x));
             cen += lam[celli]*V[celli]*r;
             vs += lam[celli]*V[celli];
             uIn += lam[celli]*V[celli]*Uc[celli];
@@ -1397,7 +1398,7 @@ void Foam::resolvedCoupling::correctVelocity
             );
             const vector fr(lam[celli]*V[celli]*res);
             Fres[k] += fr;
-            Tres[k] += ((C[celli] - particles_[k].x) ^ fr);
+            Tres[k] += (periodic_.minImage(C[celli] - particles_[k].x) ^ fr);
         }
         Pstream::listReduce(Fres, sumOp<vector>());
         Pstream::listReduce(Tres, sumOp<vector>());
@@ -1504,7 +1505,7 @@ void Foam::resolvedCoupling::correctVelocity
                         Foam::sin(th)*Foam::sin(ph),
                         Foam::cos(th)
                     );
-                    const point s(pk.x + rS*n);
+                    const point s(periodic_.wrap(pk.x + rS*n));
                     const label ci = mesh_.findCell(s);
                     if (ci >= 0)
                     {
@@ -1563,12 +1564,13 @@ void Foam::resolvedCoupling::correctVelocity
                 const vector n(nr*Foam::cos(ph), nr*Foam::sin(ph), nz);
                 const point xs(pk.x + R*n);
                 const point xp(xs + delta*n);
-                const label cp = mesh_.findCell(xp);
+                const point xpw(periodic_.wrap(xp));
+                const label cp = mesh_.findCell(xpw);
                 if (cp < 0) continue;
-                const scalar pp = pI.interpolate(xp, cp);
-                const scalar rp = rI.interpolate(xp, cp);
-                const scalar mp = mI.interpolate(xp, cp);
-                const vector Up(UI.interpolate(xp, cp));
+                const scalar pp = pI.interpolate(xpw, cp);
+                const scalar rp = rI.interpolate(xpw, cp);
+                const scalar mp = mI.interpolate(xpw, cp);
+                const vector Up(UI.interpolate(xpw, cp));
                 const vector Us(pk.U + (pk.omega ^ (R*n)));
                 Uavg[k] += dA*Up; Aw[k] += dA; rAvg[k] += dA*rp;
                 mAvg[k] += dA*mp;
@@ -1579,7 +1581,8 @@ void Foam::resolvedCoupling::correctVelocity
                 if (probeExtrapolate_)
                 {
                     const point xq(xs + (delta + h0)*n);
-                    const label cq = mesh_.findCell(xq);
+                    const point xqw(periodic_.wrap(xq));
+                    const label cq = mesh_.findCell(xqw);
                     if (cq >= 0)
                     {
                         // Linear extrapolation of the hydrostatically
@@ -1587,10 +1590,10 @@ void Foam::resolvedCoupling::correctVelocity
                         // no-slip profile u = a y + b y^2 through the two
                         // probes, du/dy(0) = a
                         const scalar pq =
-                            pI.interpolate(xq, cq)
-                          + rI.interpolate(xq, cq)*(g & (xs - xq));
+                            pI.interpolate(xqw, cq)
+                          + rI.interpolate(xqw, cq)*(g & (xs - xq));
                         ps += (ps - pq)*delta/h0;
-                        vector uq(UI.interpolate(xq, cq) - Us);
+                        vector uq(UI.interpolate(xqw, cq) - Us);
                         uq -= (uq & n)*n;
                         const scalar y1 = delta, y2 = delta + h0;
                         const vector a
@@ -1644,7 +1647,7 @@ void Foam::resolvedCoupling::correctVelocity
             const label k = owner_[celli];
             const scalar l = lam[celli];
             if (k < 0 || l <= 0) continue;
-            const vector r(C[celli] - particles_[k].x);
+            const vector r(periodic_.minImage(C[celli] - particles_[k].x));
             const vector f(l*V[celli]*(-gradP[celli] + divTau[celli]));
             Fs[k] += f;
             Ts[k] += (r ^ f);
@@ -2000,7 +2003,8 @@ void Foam::resolvedCoupling::paraboloidCurvature
             const scalar w0 = Foam::pow(mag(fn[celli]), 0.25);
             forAll(particles_, k)
             {
-                const point& xk = particles_[k].x;
+                // Image of the particle nearest c0 (periodic boundaries)
+                const point xk(c0 - periodic_.minImage(c0 - particles_[k].x));
                 const scalar R = 0.5*particles_[k].d;
                 if (mag(c0 - xk) > R + 2*h)
                 {
@@ -2281,7 +2285,7 @@ Foam::resolvedCoupling::surfaceTensionForce
             forAll(particles_, k)
             {
                 const scalar s =
-                    mag(mag(Cf[facei] - particles_[k].x) - 0.5*particles_[k].d);
+                    mag(mag(periodic_.minImage(Cf[facei] - particles_[k].x)) - 0.5*particles_[k].d);
                 if (s < best)
                 {
                     best = s;
@@ -2311,7 +2315,7 @@ Foam::resolvedCoupling::surfaceTensionForce
                 }
             }
 
-            const vector dr(Cf[facei] - particles_[kBest].x);
+            const vector dr(periodic_.minImage(Cf[facei] - particles_[kBest].x));
 
             // Wetting condition on the fluid side only
             if (contactLine_ && mag(dr) < 0.5*particles_[kBest].d)
@@ -2843,7 +2847,7 @@ void Foam::resolvedCoupling::contactLineForce
             for (label j = 0; j <= nTheta_; ++j)
             {
                 const scalar th = j*dTh;
-                const point s(pk.x + rS*normal(th, ph));
+                const point s(periodic_.wrap(pk.x + rS*normal(th, ph)));
                 const label celli = mesh_.findCell(s);
                 if (celli >= 0)
                 {
@@ -2982,7 +2986,7 @@ void Foam::resolvedCoupling::energyCapillaryForce
             if (!isI[celli]) continue;
             const scalar Ai = mag(fn[celli]);
             if (Ai < VSMALL) continue;
-            const vector dr(fc[celli] - pk.x);
+            const vector dr(periodic_.minImage(fc[celli] - pk.x));
             const scalar r = mag(dr);
             // Only the real interface outside the particle: kernel on
             // -1 < x <= 0 (unit integral), so virtual facets inside the
@@ -3012,7 +3016,7 @@ void Foam::resolvedCoupling::energyCapillaryForce
                     Foam::sin(th)*Foam::sin(ph),
                     Foam::cos(th)
                 );
-                const point s(pk.x + rS*n);
+                const point s(periodic_.wrap(pk.x + rS*n));
                 const label ci = mesh_.findCell(s);
                 if (ci >= 0)
                 {
@@ -3189,7 +3193,7 @@ void Foam::resolvedCoupling::surfaceIntegralForce
         forAll(particles_, k)
         {
             const particleInfo& pk = particles_[k];
-            const vector r(C[celli] - pk.x);
+            const vector r(periodic_.minImage(C[celli] - pk.x));
             if (magSqr(r) >= sqr(rS[k]))
             {
                 continue;
@@ -3233,7 +3237,7 @@ void Foam::resolvedCoupling::surfaceIntegralForce
                     Foam::sin(th)*Foam::sin(ph),
                     Foam::cos(th)
                 );
-                const point s(pk.x + R*n);
+                const point s(periodic_.wrap(pk.x + R*n));
                 const label ci = mesh_.findCell(s);
                 if (ci < 0)
                 {

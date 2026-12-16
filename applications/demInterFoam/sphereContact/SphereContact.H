@@ -38,8 +38,14 @@ Description
     gathered into one triangulated surface, so a parcel near a processor
     boundary also feels wall faces owned by the neighbour.
 
-    Limitations: one nearest wall contact per particle; cyclic patches are
-    not referred (no transform).
+    Cyclic (translational) patches, in serial and as processorCyclic in
+    parallel: parcels within reach of a cyclic face are also referred as
+    periodic images (shifted by each combination of the periods, see
+    periodicImages.H), so contacts across the periodic plane are found.
+    A parcel never interacts with its own image (origProc/origId).
+
+    Limitations: one nearest wall contact per particle; rotational cyclics
+    are not referred.
 
 \*---------------------------------------------------------------------------*/
 
@@ -57,6 +63,8 @@ Description
 #include "triSurface.H"
 #include "triSurfaceSearch.H"
 #include "globalIndex.H"
+#include "cyclicPolyPatch.H"
+#include "periodicImages.H"
 
 namespace Foam
 {
@@ -78,8 +86,11 @@ class SphereContact
         autoPtr<triSurface> wallSurf_;
         autoPtr<triSurfaceSearch> wallSearch_;
 
-        //- Local processor-boundary faces (for referring parcels)
+        //- Local coupled (processor and cyclic) faces, for referring parcels
         labelList procFaces_;
+
+        //- Periodic images of the mesh (empty without cyclics)
+        periodicImages periodic_;
         autoPtr<indexedOctree<treeDataFace>> procTreePtr_;
 
         //- Referred (ghost) parcel from another processor
@@ -90,6 +101,8 @@ class SphereContact
             vector w;
             scalar d;
             scalar m;
+            label proc;     // origProc of the real parcel
+            label id;       // origId of the real parcel
         };
 
     // Private Member Functions
@@ -111,7 +124,7 @@ class SphereContact
             DynamicList<label> pf;
             for (const polyPatch& pp : mesh.boundaryMesh())
             {
-                if (isA<processorPolyPatch>(pp))
+                if (isA<processorPolyPatch>(pp) || isA<cyclicPolyPatch>(pp))
                 {
                     forAll(pp, i) pf.append(pp.start() + i);
                     continue;
@@ -180,12 +193,14 @@ class SphereContact
             return wallSearch_().tree().findNearest(x, r2);
         }
 
-        //- Referred copies of the parcels of other processors that are
-        //  within 'reach' of a processor boundary (collective call)
+        //- Referred copies of the parcels that are within 'reach' of a
+        //  processor or cyclic face: unshifted copies from the other
+        //  processors, plus periodic images (all processors, this one
+        //  included) shifted by each period combination (collective call)
         std::vector<Ghost> gatherGhosts(const scalar reach) const
         {
             std::vector<Ghost> out;
-            if (!Pstream::parRun())
+            if (!Pstream::parRun() && !periodic_.active())
             {
                 return out;
             }
@@ -202,15 +217,16 @@ class SphereContact
                 mine.append(p.U().x()); mine.append(p.U().y()); mine.append(p.U().z());
                 mine.append(om.x()); mine.append(om.y()); mine.append(om.z());
                 mine.append(p.d()); mine.append(p.mass());
+                mine.append(scalar(p.origProc())); mine.append(scalar(p.origId()));
             }
             List<scalarList> all(Pstream::nProcs());
             all[Pstream::myProcNo()] = mine;
             Pstream::allGatherList(all);
+            const label nS = 13;
             forAll(all, proci)
             {
-                if (proci == Pstream::myProcNo()) continue;
                 const scalarList& l = all[proci];
-                for (label j = 0; j + 10 < l.size(); j += 11)
+                for (label j = 0; j + nS - 1 < l.size(); j += nS)
                 {
                     Ghost g;
                     g.x = point(l[j], l[j+1], l[j+2]);
@@ -218,7 +234,18 @@ class SphereContact
                     g.w = vector(l[j+6], l[j+7], l[j+8]);
                     g.d = l[j+9];
                     g.m = l[j+10];
-                    out.push_back(g);
+                    g.proc = label(std::lround(l[j+11]));
+                    g.id = label(std::lround(l[j+12]));
+                    if (proci != Pstream::myProcNo())
+                    {
+                        out.push_back(g);
+                    }
+                    for (const vector& sh : periodic_.shifts())
+                    {
+                        Ghost gi(g);
+                        gi.x += sh;
+                        out.push_back(gi);
+                    }
                 }
             }
             return out;
@@ -239,6 +266,10 @@ class SphereContact
             {
                 for (const Ghost& g : gs)
                 {
+                    if (g.proc == p->origProc() && g.id == p->origId())
+                    {
+                        continue;   // own periodic image
+                    }
                     const scalar r = 0.5*(p->d() + g.d) + extra;
                     if (magSqr(g.x - p->position()) < r*r)
                     {
@@ -368,7 +399,8 @@ public:
                 "collisionResolutionSteps", 20
             )
         ),
-        etaFactor_(0)
+        etaFactor_(0),
+        periodic_(owner.mesh())
     {
         const scalar le = Foam::log(max(e_, scalar(1e-6)));
         etaFactor_ = -le/Foam::sqrt(sqr(constant::mathematical::pi) + sqr(le));
@@ -382,7 +414,8 @@ public:
         e_(cm.e_),
         mu_(cm.mu_),
         nSteps_(cm.nSteps_),
-        etaFactor_(cm.etaFactor_)
+        etaFactor_(cm.etaFactor_),
+        periodic_(cm.owner().mesh())
     {
         buildTree();
     }

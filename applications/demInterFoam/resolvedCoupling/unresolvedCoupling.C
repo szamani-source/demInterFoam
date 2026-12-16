@@ -302,11 +302,28 @@ void Foam::resolvedCoupling::updateFluidFraction
         const scalar rCut = 2*w;
         kCells_[k] =
             tree.findBox(treeBoundBox(xk - vector::one*rCut, xk + vector::one*rCut));
+        if (periodic_.active())
+        {
+            // Kernel cells across cyclic patches: search around each
+            // periodic image of the particle too
+            labelHashSet cs(kCells_[k]);
+            for (const vector& sh : periodic_.shifts())
+            {
+                const point xi(xk + sh);
+                const treeBoundBox bi
+                (
+                    xi - vector::one*rCut, xi + vector::one*rCut
+                );
+                if (!bi.overlaps(tree.bb())) continue;
+                cs.insert(tree.findBox(bi));
+            }
+            kCells_[k] = cs.sortedToc();
+        }
         kWeights_[k].setSize(kCells_[k].size());
         forAll(kCells_[k], i)
         {
             const label ci = kCells_[k][i];
-            const scalar r2 = magSqr(C[ci] - xk);
+            const scalar r2 = magSqr(periodic_.minImage(C[ci] - xk));
             kWeights_[k][i] =
                 (r2 < sqr(rCut)) ? V[ci]*Foam::exp(-0.5*r2/sqr(b)) : 0;
             sumW[k] += kWeights_[k][i];
@@ -601,14 +618,15 @@ void Foam::resolvedCoupling::addUnresolvedForces
                           : mesh_.faceOwner()[fi];
                         if (alpha[ci] < 0.99 || alpha[nb] > 0.01) continue;
                         const point& xf = mesh_.faceCentres()[fi];
-                        const scalar dd = magSqr(xf - x);
+                        const vector dxf(periodic_.minImage(xf - x));
+                        const scalar dd = magSqr(dxf);
                         if (dd < dBest[k])
                         {
                             vector n(mesh_.C()[nb] - mesh_.C()[ci]);
                             n /= max(mag(n), VSMALL);
                             dBest[k] = dd;
                             nG[k] = n;
-                            sCut[k] = ((x - xf) & n);
+                            sCut[k] = -(dxf & n);
                         }
                     }
                 }
@@ -620,14 +638,15 @@ void Foam::resolvedCoupling::addUnresolvedForces
                 {
                     continue;
                 }
-                const scalar dd = magSqr(fc[ci] - x);
+                const vector dfc(periodic_.minImage(fc[ci] - x));
+                const scalar dd = magSqr(dfc);
                 if (dd < dBest[k])
                 {
                     vector n(fn[ci]/mag(fn[ci]));
                     if ((n & gA[ci]) > 0) n = -n;   // towards the gas
                     dBest[k] = dd;
                     nG[k] = n;
-                    sCut[k] = ((x - fc[ci]) & n);
+                    sCut[k] = -(dfc & n);
                 }
             }
         }

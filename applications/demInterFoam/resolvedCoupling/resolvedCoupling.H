@@ -36,6 +36,7 @@ Description
 #include "fvCFD.H"
 #include "vector2D.H"
 #include "basicKinematicCollidingCloud.H"
+#include "periodicImages.H"
 
 namespace Foam
 {
@@ -272,6 +273,9 @@ private:
     //- Cell bounding radius and bound boxes
     scalarField cellRadius_;
     List<boundBox> cellBb_;
+
+    //- Periodic images (translational cyclics); identity without cyclics
+    periodicImages periodic_;
 
     //- All particles (gathered on every processor)
     List<particleInfo> particles_;
