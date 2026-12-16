@@ -2053,10 +2053,10 @@ void Foam::resolvedCoupling::paraboloidCurvature
     const globalIndex& gNum = exchange.globalNumbering();
 
     // The stencil also holds boundary faces (zoneDistribute numbers cells
-    // and boundary faces). On a symmetry plane their values are the facet
-    // data projected onto the plane: not interface points. They are left
-    // out; with mirrorSymmetryPlanes the exact mirror images replace them.
-    // Local index ranges of symmetry-plane faces on every processor:
+    // and boundary faces). On walls and symmetry planes their values are
+    // copies or plane projections of the adjacent facet data: not interface
+    // points. They are left out; the wall/symmetry mirror images replace
+    // them. Local index ranges of those faces on every processor:
     List<labelPairList> symRanges(Pstream::nProcs());
     {
         DynamicList<labelPair> r;
@@ -2065,6 +2065,7 @@ void Foam::resolvedCoupling::paraboloidCurvature
             if
             (
                 isA<symmetryPlanePolyPatch>(pp) || isA<symmetryPolyPatch>(pp)
+             || isA<wallPolyPatch>(pp)
             )
             {
                 r.append
@@ -2330,9 +2331,10 @@ void Foam::resolvedCoupling::paraboloidCurvature
             if (planes.size())
             {
                 const scalar w0 = Foam::pow(mag(fn[celli]), 0.25);
-                // Reach of the cell's own stencil: a symmetry plane is an
-                // exact mirror, so its images stand for the cells the
-                // stencil would contain in the full domain, and only those
+                // Reach of the cell's own stencil: the mirror images stand
+                // for the cells the stencil would contain in the mirrored
+                // domain (exact for symmetry planes and 90 deg walls), and
+                // only those
                 // (images beyond the reach widen the fit and bias K)
                 // (reach measured between cell centres)
                 scalar rMax = 0;
@@ -2354,11 +2356,7 @@ void Foam::resolvedCoupling::paraboloidCurvature
                     {
                         const point img(pts[pj] - 2*((pts[pj] - xf) & nf)*nf);
                         const point imgC(src[pj] - 2*((src[pj] - xf) & nf)*nf);
-                        if
-                        (
-                            wallSym_[fi]
-                         && mag(imgC - mesh_.C()[celli]) > rMax
-                        )
+                        if (mag(imgC - mesh_.C()[celli]) > rMax)
                         {
                             continue;
                         }
