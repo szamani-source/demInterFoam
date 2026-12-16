@@ -361,6 +361,11 @@ def main():
     # on a periodic plane wraps round (setAlphaField would cut it off)
     wrapAlpha = ("python3 /home/user/deminterfoam/tools/evap/ellipsoidAlpha.py . 0 periodic\n"
                  if args.geom == 'pbox3D' else "")
+    # stream drop: exact (sub-sampled) volume fractions; setAlphaField's
+    # iso-surface cut gives ~2.5% less liquid at 5 cells/R
+    if args.geom == 'stream3D':
+        wrapAlpha = ("/root/dem/of.sh \"cd /dem/runs/$(basename $PWD) && postProcess -func writeCellCentres -time 0 > log.C 2>&1\"\n"
+                     "python3 /home/user/deminterfoam/tools/evap/ellipsoidAlpha.py . 0\n")
     if P['nProcs'] > 1:
         if P['decomp'].startswith('manual'):
             meth = 'method manual; coeffs { dataFile "cellDecomposition"; }'
@@ -377,7 +382,7 @@ def main():
                 "/root/dem/of.sh \"cd /dem/runs/$(basename $PWD) && ./Allpre\"\n"
                 + wrapAlpha +
                 "python3 /home/user/deminterfoam/tools/evap/initT.py .\n"
-                + ("rm -f 0/C 0/Cx 0/Cy 0/Cz\n" if args.geom == 'pbox3D' and not P['decomp'].startswith('manual') else "")
+                + ("rm -f 0/C 0/Cx 0/Cy 0/Cz\n" if args.geom in ('pbox3D', 'stream3D') and not P['decomp'].startswith('manual') else "")
                 + ("/root/dem/of.sh \"cd /dem/runs/$(basename $PWD) && compressibleDemInterFoam > log.compressibleDemInterFoam 2>&1\"\n"
                    if P['nProcs'] == 1 else
                    ("python3 /home/user/deminterfoam/tools/evap/manualDecomp.py .\n" if P['decomp'].startswith('manual') else "")
