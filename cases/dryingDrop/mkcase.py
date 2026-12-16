@@ -13,7 +13,7 @@ Usage: mkcase.py <base> <out> [method=dem] [phi=0.1] [F=50] [seed=1] key=val...
            the receding surface stays ~1e-4, particle Stokes number << 1.
            accel=diff scales vapour diffusivity and gas conductivity instead
            (unstable above F ~ 10).
-Options: contactAngle (deg, 30), endTime (s, 0.004), overlap (0.01),
+Options: liquidSink (sharp), contactAngle (deg, 30), endTime (s, 0.004), overlap (0.01),
          sigma (0.072), kp (1: kernelPhaseWeighting)
 """
 import json, math, os, re, shutil, sys
@@ -77,6 +77,13 @@ else:
     nuL, rhoL = float(m.group(1)), float(m.group(2))
     sub("constant/transportProperties", r"(water \{[^}]*)nu [^;]*; rho [^;]*;",
         r"\g<1>nu %.10g; rho %.10g;" % (nuL*F, rhoL/F))
+# Liquid sink: sharp (default here). With the smeared Hardt-Wondra sink the
+# liquid inside this 5-cells-per-radius drop flows inward faster than the
+# surface recedes (no particles needed), so particles are carried along
+# instead of being caught by the surface; the sharp sink leaves the liquid
+# at rest with the same evaporation rate
+with open(os.path.join(out, "constant/evaporationProperties"), "a") as fe:
+    fe.write("liquidSink %s;\n" % opt.get("liquidSink", "sharp"))
 sub("system/controlDict", r"endTime [^;]*;", "endTime %g;" % endTime)
 sub("system/controlDict", r"writeInterval [^;]*;", "writeInterval %g;" % (endTime/16))
 fs = open(os.path.join(out, "system/fvSchemes")).read()
