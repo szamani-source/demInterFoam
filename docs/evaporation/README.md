@@ -51,7 +51,7 @@ fragments off the interface when the gas source sat in a cell next to the interf
 | M3b Same, air + vapour gas | Wet bulb with mixture properties (radial ODE) 36.56 C | 36.2-36.8 C (8 cells/R), 36.3 C at 30 ms (5 cells/R); rate within 2.5% |
 | M4/M5 Drop held in a 5 m/s, 150 C stream, Re 9, sigma 0.072 | Ranz-Marshall Sh 3.58; Abramzon-Sirignano/Clift Sh 3.26 | Sh 3.40 (5 cells/R), 3.41 (5 cells/R, domain x2), 3.45 (8 cells/R); drop 36.7-36.8 C. Drag from the holding force: CD 6.9 / 5.5 (domain x2) vs Schiller-Naumann 4.5, not reliable (controller noise, confinement) |
 | P1 Parallel, drop in 150 C air, processor boundary through the drop (2 procs) | Same case serial | Evaporation rate and liquid mass within 0.02% to 0.5 ms (round-off growth) |
-| P1 Parallel, periodic evaporating film, sigma 0.072: 2 procs split across the cyclic direction (processorCyclic), 2 procs with cyclics kept whole, 4 procs split through the film and the periodic direction | Same case serial | PARALLEL_RESULT |
+| P1 Parallel, periodic evaporating film, sigma 0.072: 2 procs split across the cyclic direction (processorCyclic), 2 procs with cyclics kept whole, 4 procs split through the film and the periodic direction | Same case serial | Identical time steps; evaporation rate and liquid volume equal to 1e-7; at 20 ms max field differences alpha 3e-7, T 1e-5 K, U 4e-9 m/s (max U 7e-4). Before the capillary-limit fix one parallel run took an oversized first step and left a 2-cell ripple on the film |
 
 Figures: `T1_two_layer_conduction.png`, `T2_drop_heating.png`, `M1_stefan_tube.png`, `M2_d2_law.png`, `M3_wet_bulb.png`,
 `M3b_wet_bulb_air_vapour.png`, `M4_stream_fields.png`, `M5_stream_vs_correlations.png`, `P1_serial_vs_parallel.png`.

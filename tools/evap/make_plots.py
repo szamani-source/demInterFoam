@@ -144,7 +144,7 @@ if os.path.exists(os.path.join(RUNS, sres)):
     Y = field(run(big), tl, 'Yv', n)[sel]; x = Cc[sel, 0]*1e6; y = Cc[sel, 1]*1e6
     win = (x > -80) & (x < 200) & (y < 100)
     fig, ax = plt.subplots(2, 1, figsize=(9, 5.6), sharex=True)
-    for axi, val, lab, cm in [(ax[0], T[win] - 273.15, 'T (°C)', 'magma'), (ax[1], np.where(a[win] > 0.5, np.nan, Y[win]), 'Vapour mass fraction', 'Blues')]:
+    for axi, val, lab, cm in [(ax[0], T[win] - 273.15, 'T (°C)', 'magma'), (ax[1], Y[win], 'Vapour mass fraction', 'Blues')]:
         tc = axi.tricontourf(x[win], y[win], val, 40, cmap=cm)
         axi.tricontour(x[win], y[win], a[win], [0.5], colors='white', linewidths=1.5)
         fig.colorbar(tc, ax=axi, label=lab)
@@ -166,7 +166,7 @@ if os.path.exists(os.path.join(RUNS, sres)):
                       (ax[1], [('Schiller–Naumann (solid sphere)', r['CD_SN'], C2)])]:
         for nm, v, col in vals:
             axi.axhline(v, color=col, lw=2, ls='--')
-            axi.text(len(cases) - 0.55, v, nm, va='bottom', ha='right', fontsize=9, color='#3a3a3a')
+            axi.text(-0.55, v, nm, va='bottom', ha='left', fontsize=9, color='#3a3a3a')
     for axi in ax:
         axi.set_xticks(range(len(cases))); axi.set_xticklabels(labels); axi.set_xlim(-0.6, len(cases) - 0.4)
     ax[0].set_ylabel('Sherwood number'); ax[0].set_ylim(0, 4.5)
