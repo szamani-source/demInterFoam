@@ -1,0 +1,76 @@
+/*---------------------------------------------------------------------------*\
+Class
+    Foam::interfaceEvaporation
+
+Description
+    Interface mass transfer module of libdemModules: diffusion-limited
+    evaporation of the liquid (phase 1) into the gas (phase 2), one-field
+    vapour approach of DropletSMOKE++ (Saufi et al. 2019), volumetric source
+    smeared and shifted off the interface as in Hardt & Wondra (2008).
+    Settings from the solver's evaporationProperties (see README in
+    docs/evaporation). Used by compressibleDemInterFoam; solver-agnostic:
+    the densities and conductivities are passed as cell fields.
+
+\*---------------------------------------------------------------------------*/
+
+#ifndef Foam_interfaceEvaporation_H
+#define Foam_interfaceEvaporation_H
+
+#include "volFields.H"
+#include "surfaceFields.H"
+#include "fvMesh.H"
+#include "waterProperties.H"
+
+namespace Foam
+{
+
+class interfaceEvaporation
+{
+public:
+
+    const fvMesh& mesh_;
+    bool evapActive;
+    bool latentHeatActive;
+    word interfaceDistance;
+    scalar thetaMin;
+    scalar smearWidth;
+    scalar smearCutoff;
+    word liquidSink;
+    bool smearSource;
+    scalar pAmbient;
+    evapCoeffs evap;
+
+    volScalarField mDot;
+    volScalarField psiG;
+    volScalarField psiL;
+    volScalarField::Internal divPC;
+    volScalarField::Internal alphaSink;
+    volScalarField::Internal YsPsiG;
+    volScalarField::Internal TsPsiG;
+    volScalarField::Internal QL;
+    volScalarField::Internal YcG;
+    volScalarField::Internal YcYsG;
+    surfaceScalarField interfaceFace;
+    labelList liquidCells;
+    scalarList liquidYs;
+
+    interfaceEvaporation(const fvMesh& mesh, const dictionary& dict);
+
+    //- Recompute all sources. rho1/rho2: phase densities, kappa1/kappa2:
+    //  phase conductivities (cell fields with coupled boundary values)
+    void correct
+    (
+        const volScalarField& alpha1,
+        const volScalarField& alpha2,
+        const volScalarField& T,
+        const volScalarField& Yv,
+        const volScalarField& rho1,
+        const volScalarField& rho2,
+        const volScalarField& kappa1,
+        const volScalarField& kappa2
+    );
+};
+
+} // End namespace Foam
+
+#endif

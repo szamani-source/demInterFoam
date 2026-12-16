@@ -4,6 +4,9 @@ EXE_INC = \
     -I../../src/demModules/boundaries/periodic \
     -I../../src/demModules/boundaries \
     -I../../src/demModules/interface/plicRDFperiodic \
+    -I../../src/demModules/interface/capillaryTimeStep \
+    -I../../src/demModules/frame \
+    -I../../src/demModules/evaporation \
     -I. \
     -I$(FOAM_SOLVERS)/multiphase/VoF \
     -I$(FOAM_SOLVERS)/multiphase/compressibleInterFoam/twoPhaseMixtureThermo \

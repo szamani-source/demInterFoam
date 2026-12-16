@@ -62,9 +62,11 @@ Description
 #include "harmonic.H"
 #include "rhoReactionThermo.H"
 #include "basicSpecieMixture.H"
-#include "waterProperties.H"
+#include "interfaceEvaporation.H"
 #include "basicKinematicCollidingCloud.H"
 #include "resolvedCoupling.H"
+#include "dropFrame.H"
+#include "capillaryTimeStep.H"
 #include "cyclicPolyPatch.H"
 #include "processorCyclicPolyPatch.H"
 

@@ -3,5 +3,8 @@ particles/resolvedCoupling/unresolvedCoupling.C
 particles/sphereContact/makeSphereContact.C
 interface/plicRDFperiodic/reconstructedDistanceFunctionPeriodic.C
 interface/plicRDFperiodic/plicRDFperiodic.C
+frame/dropFrame.C
+interface/capillaryTimeStep/capillaryTimeStep.C
+evaporation/interfaceEvaporation.C
 
 LIB = $(FOAM_USER_LIBBIN)/libdemModules
