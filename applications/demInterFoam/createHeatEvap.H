@@ -117,3 +117,27 @@ if (evapActive)
 
 // Moving frame / drop holding
 dropFrame holdFrame(mesh, heatEvapProperties.subOrEmptyDict("holdDrop"), g.value());
+
+// Capillary time-step limit (libdemModules capillaryTimeStep, Brackbill 1992):
+//     dt < C sqrt(rho_avg h^3/(2 pi sigma)) over interface cells.
+// Off by default (C = 0) so validated demInterFoam cases are unchanged; set
+// capillaryDtCoeff (e.g. 1) in constant/resolvedCouplingProperties (or in
+// evaporationProperties, which takes precedence) for small drops, fine
+// meshes or slow/static interfaces.
+const scalar capillaryDtCoeff = heatEvapProperties.getOrDefault<scalar>
+(
+    "capillaryDtCoeff",
+    IOdictionary
+    (
+        IOobject
+        (
+            "resolvedCouplingProperties",
+            runTime.constant(),
+            mesh,
+            IOobject::MUST_READ,
+            IOobject::NO_WRITE,
+            IOobject::NO_REGISTER
+        )
+    ).getOrDefault<scalar>("capillaryDtCoeff", 0)
+);
+const capillaryTimeStep capillaryDt(mesh, capillaryDtCoeff, coupling.sigma());

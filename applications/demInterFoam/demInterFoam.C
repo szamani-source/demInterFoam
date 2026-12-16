@@ -54,6 +54,7 @@ Description
 #include "resolvedCoupling.H"
 #include "interfaceEvaporation.H"
 #include "dropFrame.H"
+#include "capillaryTimeStep.H"
 #include "isoAdvection.H"
 #include "CorrectPhi.H"
 #include "fvcSmooth.H"
@@ -115,6 +116,21 @@ int main(int argc, char *argv[])
             if (runTime.deltaTValue() > dtP)
             {
                 runTime.setDeltaT(dtP);
+            }
+
+            // Capillary time-step limit (optional, capillaryDtCoeff > 0)
+            if (adjustTimeStep && capillaryDtCoeff > 0)
+            {
+                capillaryDt.limit
+                (
+                    runTime,
+                    alpha1,
+                    scalarField
+                    (
+                        mesh.nCells(),
+                        0.5*(mixture.rho1().value() + mixture.rho2().value())
+                    )
+                );
             }
         }
 

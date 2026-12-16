@@ -19,7 +19,7 @@ Both link **`src/demModules` (libdemModules)**. Every capability is a module swi
 | Heat transfer (conservative rho cp T, harmonic conductivity) | solver `TEqn.H` | `constant/evaporationProperties`: `solveEnergy` | yes (needs `cpLiquid cpGas kLiquid kGas`) | yes |
 | Interface evaporation (vapour Yv, Hardt-Wondra sources, IAPWS pSat, latent heat) | `evaporation/interfaceEvaporation` | `evaporation`, `latentHeat` | yes | yes |
 | Moving frame / drop holding | `frame/dropFrame` | `holdDrop { mode frame; ... }` | yes | yes |
-| Capillary time-step limit (Brackbill) | `interface/capillaryTimeStep` | `capillaryDtCoeff` | not used (unchanged from validated setup) | default 1 |
+| Capillary time-step limit (Brackbill) | `interface/capillaryTimeStep` | `capillaryDtCoeff` | option, default 0 = off (in `evaporationProperties` or `resolvedCouplingProperties`) | default 1 |
 | Periodic / processor boundaries (plicRDFperiodic, coupled-patch refresh, periodic images) | `interface/plicRDFperiodic`, `boundaries/*` | `reconstructionScheme plicRDFperiodic` | yes | yes |
 | Reference pressure (gauge `p_rgh`) | solver | `constant/pRef` (optional) | n/a (p_rgh is gauge already) | yes |
 
@@ -84,7 +84,7 @@ Figures in `/mnt/project-files/evaporation/`: `T1_two_layer_conduction.png`, `T2
   particle temperature (needed for the drying drop with solid particles).
 - Boiling (> 100 C core).
 - Single global composition for the smeared vapour source (one drop only).
-- `capillaryDtCoeff` is not used in demInterFoam; the resolved sphere is sensitive to it (falls 1.5% less with the limit).
+- `capillaryDtCoeff` is an option in demInterFoam, off by default so validated cases are unchanged (boundary regression bit-identical). Set e.g. `capillaryDtCoeff 1;` for small drops or fine meshes. Checked: 0.5 mm cells, coefficient 0.05 gives 1.848e-5 s, the exact formula value, serial and parallel. The resolved settling sphere falls 1.5% less with it on.
 
 ## Reproduce
 
