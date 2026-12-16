@@ -12,7 +12,9 @@
     surfaceForce
         csf         F_f = sigma Kf snGrad(alpha)
         potential   discrete capillary energy form F_f = -alpha_f snGrad(mu),
-                    mu = sigma K (optionally smoothed along the interface and
+                    mu = sigma K (nMuSmooth > 0 smooths it along the interface:
+                    removes noise but feeds energy into shape oscillations,
+                    so the default is 0; Lamb test) and
                     extended nMuLayers off it), alpha_f the wetted fraction
                     of the face cut by the PLIC planes (faceFraction
                     geometric). The gradient part -grad(alpha mu) is absorbed
@@ -56,6 +58,7 @@ class evapCapillaryForce
     bool mirror_;
     label nMuSmooth_;
     label nMuLayers_;
+    bool shiftFaceFraction_;
 
     periodicImages periodic_;
     scalarField cellRadius_;
@@ -65,6 +68,7 @@ class evapCapillaryForce
     mutable volScalarField Kc_;
     mutable volScalarField muCap_;
     mutable autoPtr<surfaceScalarField> Kf_;
+    mutable autoPtr<surfaceScalarField> F_;
     mutable boolList hasK_;
     mutable label timeIndex_;
     mutable scalar alphaSum_;
@@ -86,8 +90,9 @@ public:
         aTol_(dict.getOrDefault<scalar>("paraboloidAlphaTol", 0.05)),
         projected_(dict.getOrDefault<bool>("projectedFitPoints", true)),
         mirror_(dict.getOrDefault<bool>("mirrorWallsAndSymmetry", true)),
-        nMuSmooth_(dict.getOrDefault<label>("nMuSmooth", 2)),
+        nMuSmooth_(dict.getOrDefault<label>("nMuSmooth", 0)),
         nMuLayers_(dict.getOrDefault<label>("nMuLayers", 3)),
+        shiftFaceFraction_(dict.getOrDefault<bool>("shiftFaceFraction", false)),
         periodic_(mesh_),
         cellRadius_(mesh_.nCells(), Zero),
         Kc_
@@ -220,18 +225,20 @@ public:
         alphaSum_ = aSum;
         fitCurvature();
         if (potential()) buildMu();
+        const dimensionedScalar sig("sigma", dimMass/sqr(dimTime), sigma_);
+        F_.reset
+        (
+            potential()
+          ? (-faceFraction()*fvc::snGrad(muCap_)).ptr()
+          : (sig*Kf_()*fvc::snGrad(alpha1_)).ptr()
+        );
     }
 
     //- Force per unit face area (to be multiplied by magSf)
     tmp<surfaceScalarField> force() const
     {
         update();
-        const dimensionedScalar sig("sigma", dimMass/sqr(dimTime), sigma_);
-        if (!potential())
-        {
-            return sig*Kf_()*fvc::snGrad(alpha1_);
-        }
-        return -faceFraction()*fvc::snGrad(muCap_);
+        return tmp<surfaceScalarField>::New(F_());
     }
 
     //- alpha*mu: physical p = p_rgh + rho gh + alphaMu (zero for csf)
@@ -610,6 +617,14 @@ private:
         const volVectorField& fn = surf.normal();
         const volVectorField& fc = surf.centre();
         cutFacePLIC cutFace(mesh_);
+        // demInterFoam option shiftFaceFraction: plane at its mid-step
+        // position (isoAdvector integrates the face flux over the step while
+        // the plane moves with the local velocity)
+        const vectorField* Uc =
+            mesh_.foundObject<volVectorField>("U")
+          ? &mesh_.lookupObject<volVectorField>("U").primitiveField()
+          : nullptr;
+        const scalar halfDt = 0.5*mesh_.time().deltaTValue();
         const labelUList& own = mesh_.owner();
         const labelUList& nei = mesh_.neighbour();
         forAll(af, facei)
@@ -620,7 +635,9 @@ private:
             {
                 if (isI[ci] && mag(fn[ci]) > VSMALL)
                 {
-                    cutFace.calcSubFace(facei, fn[ci]/mag(fn[ci]), fc[ci]);
+                    point pc(fc[ci]);
+                    if (shiftFaceFraction_ && Uc) pc += halfDt*(*Uc)[ci];
+                    cutFace.calcSubFace(facei, fn[ci]/mag(fn[ci]), pc);
                     s += mag(cutFace.subFaceArea())/magSf[facei];
                     ++n;
                 }
@@ -660,7 +677,9 @@ private:
                 label n = 0;
                 if (isI[ci] && mag(fn[ci]) > VSMALL)
                 {
-                    cutFace.calcSubFace(facei, fn[ci]/mag(fn[ci]), fc[ci]);
+                    point pc(fc[ci]);
+                    if (shiftFaceFraction_ && Uc) pc += halfDt*(*Uc)[ci];
+                    cutFace.calcSubFace(facei, fn[ci]/mag(fn[ci]), pc);
                     s += mag(cutFace.subFaceArea())/mSb[i];
                     ++n;
                 }

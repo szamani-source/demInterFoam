@@ -315,7 +315,7 @@ def main():
         "alpha.water.*"
         {{
             nAlphaCorr 2; nAlphaSubCycles 1; cAlpha 1;
-            reconstructionScheme {P['recon']}; isoFaceTol 1e-8; surfCellTol 1e-8;
+            reconstructionScheme {P['recon']}; isoFaceTol 1e-8; surfCellTol 1e-8; writeIsoFaces yes;
             nAlphaBounds 3; snapTol 1e-12; clip true;
         }}
         "pcorr.*" {{ solver PCG; preconditioner DIC; tolerance 1e-8; relTol 0; }}
@@ -336,8 +336,12 @@ def main():
         f.write("#!/bin/sh\ncd ${0%/*} || exit 1\nrm -rf 0 && cp -r 0.orig 0\n"
                 "blockMesh > log.blockMesh 2>&1\nsetAlphaField > log.setAlphaField 2>&1\n"
                 "setFields > log.setFields 2>&1\n"
-                + ("postProcess -func writeCellCentres -time 0 > log.C 2>&1\n" if P['decomp'].startswith('manual') and P['nProcs'] > 1 else ""))
+                + ("postProcess -func writeCellCentres -time 0 > log.C 2>&1\n" if (P['decomp'].startswith('manual') and P['nProcs'] > 1) or args.geom == 'pbox3D' else ""))
     os.chmod(f'{d}/Allpre', 0o755)
+    # periodic box: the drop is set by sampling with minimum images, so a drop
+    # on a periodic plane wraps round (setAlphaField would cut it off)
+    wrapAlpha = ("python3 /home/user/deminterfoam/tools/evap/ellipsoidAlpha.py . 0 periodic\n"
+                 if args.geom == 'pbox3D' else "")
     if P['nProcs'] > 1:
         if P['decomp'].startswith('manual'):
             meth = 'method manual; coeffs { dataFile "cellDecomposition"; }'
@@ -352,7 +356,9 @@ def main():
         f.write("#!/bin/sh\n# run on the host: ofdev container for OpenFOAM, host python for initT\n"
                 "cd ${0%/*} || exit 1\nC=$(cd .. && pwd)/$(basename $PWD)\n"
                 "/root/dem/of.sh \"cd /dem/runs/$(basename $PWD) && ./Allpre\"\n"
+                + wrapAlpha +
                 "python3 /home/user/deminterfoam/tools/evap/initT.py .\n"
+                + ("rm -f 0/C 0/Cx 0/Cy 0/Cz\n" if args.geom == 'pbox3D' and not P['decomp'].startswith('manual') else "")
                 + ("/root/dem/of.sh \"cd /dem/runs/$(basename $PWD) && evapInterFoam > log.evapInterFoam 2>&1\"\n"
                    if P['nProcs'] == 1 else
                    ("python3 /home/user/deminterfoam/tools/evap/manualDecomp.py .\n" if P['decomp'].startswith('manual') else "")
