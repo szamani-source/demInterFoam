@@ -33,10 +33,10 @@ def times(case):
 
 
 def logfile(case):
-    """Solver log of a case: log.compressibleDemInterFoam (current) or
+    """Solver log of a case: log.compressibleDemInterFoam, log.demInterFoam or
     log.evapInterFoam (runs made before the solver was renamed)."""
     import os
-    for name in ('log.compressibleDemInterFoam', 'log.evapInterFoam'):
+    for name in ('log.compressibleDemInterFoam', 'log.demInterFoam', 'log.evapInterFoam'):
         f = os.path.join(case, name)
         if os.path.exists(f):
             return f

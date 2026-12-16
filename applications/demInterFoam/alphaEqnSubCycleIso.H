@@ -27,6 +27,26 @@
         );
         advector.advect(Sp, Su);
     }
+    else if (evapActive)
+    {
+        // Phase change: alpha1 div(U) (the liquid sink of the Hardt-Wondra
+        // form is in the continuity equation) and the optional sharp sink
+        const volScalarField::Internal& sink = phaseChangePtr().alphaSink;
+        volScalarField::Internal SpE("alphaSp", 0*sink/dimensionedScalar(dimless, 1));
+        volScalarField::Internal SuE("alphaSu", alpha1()*fvc::div(phi)());
+        forAll(sink, celli)
+        {
+            if (sink[celli] > 0)
+            {
+                SpE[celli] -= sink[celli]/Foam::max(alpha1[celli], 1e-4);
+            }
+            else
+            {
+                SuE[celli] -= sink[celli];
+            }
+        }
+        advector.advect(SpE, SuE);
+    }
     else
     {
         zeroField Su;

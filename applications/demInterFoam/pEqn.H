@@ -44,6 +44,11 @@
         (
             fvm::laplacian(rAUf, p_rgh) == fvc::div(phiHbyA)
         );
+        if (evapActive)
+        {
+            // Phase-change dilatation: div(U) = divPC
+            p_rghEqn += phaseChangePtr().divPC;
+        }
 
         p_rghEqn.setReference(pRefCell, getRefCellValue(p_rgh, pRefCell));
 

@@ -52,6 +52,8 @@ Description
 #include "fvOptions.H"
 #include "basicKinematicCollidingCloud.H"
 #include "resolvedCoupling.H"
+#include "interfaceEvaporation.H"
+#include "dropFrame.H"
 #include "isoAdvection.H"
 #include "CorrectPhi.H"
 #include "fvcSmooth.H"
@@ -79,6 +81,7 @@ int main(int argc, char *argv[])
     #include "initContinuityErrs.H"
     #include "createDyMControls.H"
     #include "createFields.H"
+    #include "createHeatEvap.H"
     #include "refreshCoupledPatches.H"
     #include "createAlphaFluxes.H"
     #include "initCorrectPhi.H"
@@ -143,6 +146,8 @@ int main(int argc, char *argv[])
         {
             rho.oldTime() == rho;
         }
+
+        #include "heatEvapPhaseChange.H"
 
         // --- Pressure-velocity PIMPLE corrector loop
         while (pimple.loop())
@@ -216,6 +221,8 @@ int main(int argc, char *argv[])
             else
             {
                 #include "UEqn.H"
+                #include "TEqn.H"
+                #include "YEqn.H"
 
                 // --- Pressure corrector loop
                 while (pimple.correct())
