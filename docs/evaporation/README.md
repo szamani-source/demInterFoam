@@ -1,4 +1,4 @@
-# evapInterFoam: heat transfer and interface evaporation, verification (step 1)
+# evapInterFoam: heat transfer and interface evaporation, verification
 
 Solver: `applications/evapInterFoam` (branch `claude/project-thread-tvaqqq`), a copy of ESI OpenFOAM v2606
 `compressibleInterIsoFoam` (isoAdvector/plicRDF VOF, two `rhoThermo` phases, ideal-gas air). No particles yet.
@@ -25,7 +25,17 @@ Phase 1 (`alpha.water`) is the liquid. Settings in `constant/evaporationProperti
    `Ys` and `D` use the ambient (thermodynamic) pressure, not the local one: the impulsive start of the Stefan flow
    gives pressure spikes that otherwise drive `Ys` to 1.
 
-Bugs found and fixed on the way: liquid removed twice (alpha sink plus continuity sink), and Stefan flow blowing liquid
+5. **Air + vapour gas (step 2).** The gas phase can be an OpenFOAM `multiComponentMixture` with species `(H2O AIR)`
+   (`heRhoThermo`, `hConst`, `perfectGas`). Its H2O fraction is set from `Yv` every iteration, so gas density, cp,
+   viscosity, conductivity and molar mass follow the local vapour content.
+6. **Capillary time-step limit.** `dt < C sqrt(rho_avg h^3/(2 pi sigma))` (Brackbill 1992) over interface cells,
+   applied automatically when `sigma > 0` (`capillaryDtCoeff`, default 1). Interface cells include cells next to a
+   face where alpha crosses 0.5, including processor and cyclic faces, so serial and parallel runs pick the same step.
+7. **Drop holding (`holdDrop`).** For a drop in a stream: a uniform body force along the flow is set each step by a PID
+   law on the liquid centroid (one time constant `tau`), so the drop stays put and the domain stays small.
+
+Bugs found and fixed on the way: curvature was not updated when `solveEnergy false` (now matches stock
+compressibleInterIsoFoam exactly), liquid removed twice (alpha sink plus continuity sink), and Stefan flow blowing liquid
 fragments off the interface when the gas source sat in a cell next to the interface (drop dissolved at 5 cells/R).
 
 ## Results
@@ -38,22 +48,28 @@ fragments off the interface when the gas source sat in a cell next to the interf
 | M1 Stefan tube, Ys = 0.5, isothermal, 0.3 s | `rho D/L ln[(1-Yinf)/(1-Ys)]` | Flux within 0.06% at h = 10, 5, 2.5 um; liquid mass balance within 1% |
 | M2 Isothermal drop, Ys = 0.3 (B = 0.43), 3D | 1D ALE reference with Stefan flow and diffusion transient | Rate +1.2% (5 cells/R), +0.6% (8 cells/R); radius within 0.7% after losing 30% |
 | M3 50 um drop in 150 C dry air, latent heat on | Quasi-steady wet bulb 36.36 C | Drop settles at 36.3-36.4 C (8 cells/R), 36.1 C and rising (5 cells/R); rate within 2% |
+| M3b Same, air + vapour gas | Wet bulb with mixture properties (radial ODE) 36.56 C | 36.2-36.8 C (8 cells/R), 36.3 C at 30 ms (5 cells/R); rate within 2.5% |
+| M4/M5 Drop held in a 5 m/s, 150 C stream, Re 9, sigma 0.072 | Ranz-Marshall Sh 3.58; Abramzon-Sirignano/Clift Sh 3.26 | Sh 3.40 (5 cells/R), 3.41 (5 cells/R, domain x2), 3.45 (8 cells/R); drop 36.7-36.8 C. Drag from the holding force: CD 6.9 / 5.5 (domain x2) vs Schiller-Naumann 4.5, not reliable (controller noise, confinement) |
+| P1 Parallel, drop in 150 C air, processor boundary through the drop (2 procs) | Same case serial | Evaporation rate and liquid mass within 0.02% to 0.5 ms (round-off growth) |
+| P1 Parallel, periodic evaporating film, sigma 0.072: 2 procs split across the cyclic direction (processorCyclic), 2 procs with cyclics kept whole, 4 procs split through the film and the periodic direction | Same case serial | PARALLEL_RESULT |
 
-Figures: `T1_two_layer_conduction.png`, `T2_drop_heating.png`, `M1_stefan_tube.png`, `M2_d2_law.png`, `M3_wet_bulb.png`.
+Figures: `T1_two_layer_conduction.png`, `T2_drop_heating.png`, `M1_stefan_tube.png`, `M2_d2_law.png`, `M3_wet_bulb.png`,
+`M3b_wet_bulb_air_vapour.png`, `M4_stream_fields.png`, `M5_stream_vs_correlations.png`, `P1_serial_vs_parallel.png`.
 The spikes in M1 are single time steps when the interface crosses a cell centre (the cell switches from liquid to gas
 while it still holds `Ys`); they average out.
 
 ## Limits of this step
 
-- Gas thermo is pure air: vapour does not change gas density, cp or molar mass yet (Ys ~ 0.04 at the 150 C wet bulb,
-  so ~3-4% effect). Next: multi-component gas thermo.
 - Single global composition for the smeared vapour source (fine for one drop; needs to be local for many drops).
 - First-order interface position in the flux (error falls with mesh: 1.2% to 0.6% from 5 to 8 cells/R).
-- No surface tension in these tests (sigma 0, quiescent gas) and serial runs only. Boiling (> 100 C core) not yet.
+- Drag of a held drop is not reliable yet; needs a surface force integral or a free (unheld) drop.
+- Parallel: a flat film found the first oversized step when the interface sat exactly on a face (fixed, see 6).
+  Every new feature must be checked serial vs parallel with processor and cyclic patches (`par_compare.py`).
+- Boiling (> 100 C core) not yet.
 
 ## Reproduce
 
-`tools/evap/mkcase.py <dir> --geom slab1D|drop3D --json '{...}'`, then `<dir>/Allrun` (needs the `ofdev` image,
+`tools/evap/mkcase.py <dir> --geom slab1D|drop3D|film3D|stream3D --json '{...}'` (parallel: `nProcs`, `decomp`, `preserveCyclic`), then `<dir>/Allrun` (needs the `ofdev` image,
 `tools/ofdev.sh`). Analysis: `slab_analysis.py`, `drop_heat_analysis.py`, `stefan_analysis.py`, `d2_compare.py`,
-`wb_analysis.py`, `make_plots.py`; references in `ref1d.py` and `wetbulb.py`.
+`wb_analysis.py`, `stream_analysis.py`, `par_compare.py`, `make_plots.py`; references in `ref1d.py` and `wetbulb.py`.
 Runtime on 4 cores: 1D cases seconds; 3D octant 8k cells ~15 min, 64k cells ~1 h.

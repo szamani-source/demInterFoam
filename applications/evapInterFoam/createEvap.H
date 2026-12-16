@@ -184,3 +184,45 @@ scalar holdG = holdGI;
 scalar holdXold = -GREAT;
 scalar holdU = 0;
 const vector gBase(g.value());
+
+// Capillary time-step limit (capillaryDeltaT.H)
+const scalar capillaryDtCoeff = evapProperties.getOrDefault<scalar>("capillaryDtCoeff", 1.0);
+scalar sigmaDt = evapProperties.getOrDefault<scalar>("sigmaDt", -1);
+if (sigmaDt < 0)
+{
+    sigmaDt = 0;
+    if (mixture.found("sigma") && !mixture.isDict("sigma"))
+    {
+        sigmaDt = mixture.get<scalar>("sigma");
+    }
+    else
+    {
+        Info<< "capillaryDeltaT: sigma is not a constant; set sigmaDt in "
+            << "evaporationProperties to enable the capillary time-step limit"
+            << endl;
+    }
+}
+// Cell size: smallest distance between centres of neighbouring cells,
+// which also works on 1D/2D meshes with empty directions
+scalarField hCell(mesh.nCells(), GREAT);
+{
+    const scalarField& dC = mesh.deltaCoeffs();
+    forAll(mesh.neighbour(), facei)
+    {
+        const scalar d = 1.0/dC[facei];
+        hCell[mesh.owner()[facei]] = min(hCell[mesh.owner()[facei]], d);
+        hCell[mesh.neighbour()[facei]] = min(hCell[mesh.neighbour()[facei]], d);
+    }
+    forAll(mesh.boundary(), patchi)
+    {
+        const fvPatch& pp = mesh.boundary()[patchi];
+        if (!pp.coupled()) continue;
+        const scalarField& dCp = pp.deltaCoeffs();
+        forAll(pp.faceCells(), i)
+        {
+            hCell[pp.faceCells()[i]] = min(hCell[pp.faceCells()[i]], 1.0/dCp[i]);
+        }
+    }
+}
+Info<< "Capillary time-step limit: sigma = " << sigmaDt
+    << ", coefficient " << capillaryDtCoeff << endl;

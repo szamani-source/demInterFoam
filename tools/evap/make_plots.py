@@ -115,3 +115,94 @@ ax[1].set_xlabel('t (ms)'); ax[1].set_ylabel('Evaporation rate / quasi-steady th
 ax[1].set_title('Rate at the computed drop temperature', loc='left')
 fig.tight_layout(); fig.savefig(OUT + '/M3_wet_bulb.png'); plt.close(fig)
 print('done')
+
+# ---- 6. wet bulb with air + vapour gas
+fig, ax = plt.subplots(figsize=(6, 3.8))
+Tsm = None
+for c, col, l, mk in [('wbmix_c5', C1, '5 cells/R', 'o'), ('wbmix_c8', C3, '8 cells/R', 's')]:
+    f = run(c) + '/wb.json'
+    if not os.path.exists(f): continue
+    d = json.load(open(f)); r = np.array(d['rows']); Tsm = d['Ts']
+    ax.plot(r[:, 0]*1e3, r[:, 1], color=col, marker=mk, ms=8, mec='white', mew=1, label=l)
+if Tsm:
+    ax.axhline(Tsm - 273.15, color=REF, lw=1.2, ls='--', label='Quasi-steady theory, air + vapour')
+ax.set_xlabel('t (ms)'); ax.set_ylabel('Drop temperature (°C)'); ax.legend(frameon=False)
+ax.set_title('50 µm drop in 150 °C dry air, gas = air + vapour', loc='left')
+fig.tight_layout(); fig.savefig(OUT + '/M3b_wet_bulb_air_vapour.png'); plt.close(fig)
+
+# ---- 7. drop in hot stream: fields on the symmetry plane + correlation comparison
+sres = 'stream_results.json'
+if os.path.exists(os.path.join(RUNS, sres)):
+    from foamio import read_field
+    S = json.load(open(os.path.join(RUNS, sres)))
+    cases = [c for c in ['str_U5_c5', 'str_U5_c8'] if any(k.endswith(c) for k in S)]
+    big = cases[-1]
+    Cc = read_field(run(big) + '/0/C'); tl = times(run(big))[-1]
+    n = len(Cc)
+    sel = Cc[:, 2] < np.sort(np.unique(np.round(Cc[:, 2], 12)))[0] + 1e-12
+    a = field(run(big), tl, 'alpha.water', n)[sel]; T = field(run(big), tl, 'T', n)[sel]
+    Y = field(run(big), tl, 'Yv', n)[sel]; x = Cc[sel, 0]*1e6; y = Cc[sel, 1]*1e6
+    win = (x > -80) & (x < 200) & (y < 100)
+    fig, ax = plt.subplots(2, 1, figsize=(9, 5.6), sharex=True)
+    for axi, val, lab, cm in [(ax[0], T[win] - 273.15, 'T (°C)', 'magma'), (ax[1], np.where(a[win] > 0.5, np.nan, Y[win]), 'Vapour mass fraction', 'Blues')]:
+        tc = axi.tricontourf(x[win], y[win], val, 40, cmap=cm)
+        axi.tricontour(x[win], y[win], a[win], [0.5], colors='white', linewidths=1.5)
+        fig.colorbar(tc, ax=axi, label=lab)
+        axi.set_aspect('equal'); axi.set_ylabel('r (µm)'); axi.grid(False)
+    ax[1].set_xlabel('x (µm), air flows left to right at 5 m/s')
+    ax[0].set_title(f'50 µm drop held in 150 °C air, Re ≈ 9, t = {float(tl)*1e3:.1f} ms', loc='left')
+    fig.tight_layout(); fig.savefig(OUT + '/M4_stream_fields.png'); plt.close(fig)
+
+    fig, ax = plt.subplots(1, 2, figsize=(10, 3.6))
+    labels = []; xs = []
+    for i, c in enumerate(cases):
+        r = [v for k, v in S.items() if k.endswith(c)][0]
+        lab = f"{c.split('_c')[-1]} cells/R"
+        ax[0].plot(i, r['Sh'], 'o', color=C1, ms=10, mec='white', mew=1)
+        ax[1].plot(i, r['CD'], 'o', color=C1, ms=10, mec='white', mew=1)
+        labels.append(lab)
+    r = [v for k, v in S.items() if k.endswith(cases[-1])][0]
+    for axi, vals in [(ax[0], [('Ranz–Marshall', r['Sh_RM'], C2), ('Abramzon–Sirignano / Clift', r['Sh_AS'], C3), ('Still gas', 2.0, '#9c9c9c')]),
+                      (ax[1], [('Schiller–Naumann (solid sphere)', r['CD_SN'], C2)])]:
+        for nm, v, col in vals:
+            axi.axhline(v, color=col, lw=2, ls='--')
+            axi.text(len(cases) - 0.55, v, nm, va='bottom', ha='right', fontsize=9, color='#3a3a3a')
+    for axi in ax:
+        axi.set_xticks(range(len(cases))); axi.set_xticklabels(labels); axi.set_xlim(-0.6, len(cases) - 0.4)
+    ax[0].set_ylabel('Sherwood number'); ax[0].set_ylim(0, 4.5)
+    ax[0].set_title('Evaporation rate (evapInterFoam = dots)', loc='left')
+    ax[1].set_ylabel('Drag coefficient'); ax[1].set_ylim(0, 8)
+    ax[1].set_title('Drag (from holding force)', loc='left')
+    fig.tight_layout(); fig.savefig(OUT + '/M5_stream_vs_correlations.png'); plt.close(fig)
+print('done2')
+
+# ---- P1. serial vs parallel (processor boundary through the drop; periodic film)
+import re
+def logser(c):
+    f = run(c) + '/log.evapInterFoam'
+    if not os.path.exists(f): return None
+    txt = open(f).read()
+    t = np.array([float(x) for x in re.findall(r'^Time = (\S+)', txt, re.M)])
+    m = np.array([float(x) for x in re.findall(r'^Evaporation: mDot = (\S+)', txt, re.M)])
+    n = min(len(t), len(m)); return t[:n], m[:n]
+pairs = [('pdrop_ser', [('pdrop_x2', '2 procs, cut through drop', C2)], 'Drop in 150 °C air'),
+         ('film_ser', [('film_y2', '2 procs (processorCyclic)', C2), ('film_y2p', '2 procs (cyclics kept whole)', C3),
+                       ('film_xy4', '4 procs, cut through film + periodic dir.', '#8a5cd6')], 'Periodic evaporating film')]
+if all(logser(p[0]) is not None for p in pairs):
+    fig, ax = plt.subplots(2, 2, figsize=(10, 6), sharex='col', gridspec_kw={'height_ratios': [2, 1]})
+    for j, (ref, others, ttl) in enumerate(pairs):
+        tr, mr = logser(ref)
+        ax[0, j].plot(tr*1e3, mr, color=C1, label='serial')
+        for c, lab, col in others:
+            s = logser(c)
+            if s is None: continue
+            t, m = s; n = min(len(t), len(tr))
+            ax[0, j].plot(t*1e3, m, color=col, lw=1.2, ls='--', label=lab)
+            tc = t[:n][t[:n] <= tr[-1]]
+            rel = np.abs(np.interp(tc, t, m)/np.interp(tc, tr, mr) - 1)
+            ax[1, j].semilogy(tc*1e3, np.maximum(rel, 1e-16), color=col, lw=1)
+        ax[0, j].set_title(ttl, loc='left'); ax[0, j].legend(frameon=False, fontsize=8)
+        ax[0, j].set_ylabel('evaporation rate (kg/s)'); ax[0, j].set_yscale('log')
+        ax[1, j].set_ylabel('|parallel/serial − 1|'); ax[1, j].set_xlabel('time (ms)'); ax[1, j].set_ylim(1e-16, 1e-1)
+    fig.tight_layout(); fig.savefig(OUT + '/P1_serial_vs_parallel.png'); plt.close(fig)
+print('done3')

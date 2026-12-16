@@ -56,7 +56,7 @@ def main():
         # control
         endTime=0.1, dt=1e-4, writeInterval=0.01, maxCo=0.2, adjust=False,
         g=0.0, evap={}, nCorr=2, nOuter=1, YoutletFixed=False, ToutletFixed=False,
-        gasMix=False, Uinf=0.0, Lu=5e-4, Ld=1e-3, Ls=5e-4, nUp=14, nDown=20, nSide=14, hold={}, WV=18.015, cpV=1880.0, muV=1.15e-5, kV=0.022,
+        gasMix=False, Uinf=0.0, Lu=5e-4, Ld=1e-3, Ls=5e-4, nUp=14, nDown=20, nSide=14, hold={}, nyz=4, nProcs=1, decomp='simple (2 1 1)', preserveCyclic=False, WV=18.015, cpV=1880.0, muV=1.15e-5, kV=0.022,
     )
     P.update(json.loads(args.json))
     d = args.dir
@@ -81,6 +81,29 @@ def main():
         field alpha.water; type plane; origin ({P['xi']} 0 0); normal (-1 0 0);
         """
         walls = ['wall']; outlets = ['outlet']; empties = ['sides']; wedges = []; syms = []; inlets = []
+    elif args.geom == 'film3D':
+        # slab1D with a periodic (cyclic) cross-section of nyz x nyz cells
+        hh = (P['x1'] - P['x0'])/P['n']; W = P['nyz']*hh
+        w(f'{d}/system/blockMeshDict', 'dictionary', 'blockMeshDict', f"""
+        scale 1;
+        vertices ( ({P['x0']} 0 0) ({P['x1']} 0 0) ({P['x1']} {W} 0) ({P['x0']} {W} 0)
+                   ({P['x0']} 0 {W}) ({P['x1']} 0 {W}) ({P['x1']} {W} {W}) ({P['x0']} {W} {W}) );
+        blocks ( hex (0 1 2 3 4 5 6 7) ({P['n']} {P['nyz']} {P['nyz']}) simpleGrading (1 1 1) );
+        boundary
+        (
+            wall   {{ type wall; faces ((0 4 7 3)); }}
+            outlet {{ type patch; faces ((1 2 6 5)); }}
+            y0 {{ type cyclic; neighbourPatch y1; faces ((0 1 5 4)); }}
+            y1 {{ type cyclic; neighbourPatch y0; faces ((3 7 6 2)); }}
+            z0 {{ type cyclic; neighbourPatch z1; faces ((0 3 2 1)); }}
+            z1 {{ type cyclic; neighbourPatch z0; faces ((4 5 6 7)); }}
+        );
+        """)
+        alphaInit = f"""
+        field alpha.water; type plane; origin ({P['xi']} 0 0); normal (-1 0 0);
+        """
+        walls = ['wall']; outlets = ['outlet']; empties = []; wedges = []; syms = []; inlets = []
+        cycs = ['y0', 'y1', 'z0', 'z1']
     elif args.geom == 'stream3D':
         # quarter domain around the drop in a uniform stream along +x;
         # symmetry planes y=0 and z=0, slip (symmetry) lateral walls
@@ -145,6 +168,7 @@ def main():
         walls = []; outlets = ['outlet']; empties = []; wedges = []
         syms = ['symX', 'symY', 'symZ']; inlets = []
 
+    cycs = locals().get('cycs', [])
     # ---------------- 0/
     def bc(f, dims, internal, wallbc, outletbc, cls='volScalarField', inletbc=None):
         s = f"dimensions {dims};\ninternalField uniform {internal};\nboundaryField\n{{\n"
@@ -154,6 +178,7 @@ def main():
         for p in empties: s += f"    {p} {{ type empty; }}\n"
         for p in wedges: s += f"    {p} {{ type wedge; }}\n"
         for p in syms: s += f"    {p} {{ type symmetryPlane; }}\n"
+        for p in cycs: s += f"    {p} {{ type cyclic; }}\n"
         s += "}\n"
         w(f'{d}/0.orig/{f}', cls, f, s)
     Uin = f"({P['Uinf']} 0 0)"
@@ -218,7 +243,7 @@ def main():
 
     # ---------------- system/
     w(f'{d}/system/setAlphaFieldDict', 'dictionary', 'setAlphaFieldDict', alphaInit)
-    if args.geom == 'slab1D':
+    if args.geom in ('slab1D', 'film3D'):
         box = f"box ({P['x0']-1} -1 -1) ({P['xi']} 1 1);"
     else:
         box = "box (1 1 1) (2 2 2);"
@@ -257,8 +282,8 @@ def main():
     interpolationSchemes { default linear; }
     snGradSchemes { default corrected; }
     """)
-    psolver = 'solver PCG; preconditioner DIC;' if args.geom == 'slab1D' else 'solver GAMG; smoother DICGaussSeidel;'
-    ptol = "1e-10" if args.geom == "slab1D" else "1e-7; maxIter 20"
+    psolver = 'solver PCG; preconditioner DIC;' if args.geom in ('slab1D', 'film3D') else 'solver GAMG; smoother DICGaussSeidel;'
+    ptol = "1e-10" if args.geom in ("slab1D", "film3D") else "1e-7; maxIter 20"
     w(f'{d}/system/fvSolution', 'dictionary', 'fvSolution', f"""
     solvers
     {{
@@ -285,14 +310,30 @@ def main():
     with open(f'{d}/Allpre', 'w') as f:
         f.write("#!/bin/sh\ncd ${0%/*} || exit 1\nrm -rf 0 && cp -r 0.orig 0\n"
                 "blockMesh > log.blockMesh 2>&1\nsetAlphaField > log.setAlphaField 2>&1\n"
-                "setFields > log.setFields 2>&1\n")
+                "setFields > log.setFields 2>&1\n"
+                + ("postProcess -func writeCellCentres -time 0 > log.C 2>&1\n" if P['decomp'].startswith('manual') and P['nProcs'] > 1 else ""))
     os.chmod(f'{d}/Allpre', 0o755)
+    if P['nProcs'] > 1:
+        if P['decomp'].startswith('manual'):
+            meth = 'method manual; coeffs { dataFile "cellDecomposition"; }'
+        else:
+            kind, n = P['decomp'].split(' ', 1)
+            meth = f'method {kind}; coeffs {{ n {n}; }}'
+        cons = ('constraints { cyc { type preservePatches; patches (y0 y1 z0 z1); } }'
+                if P['preserveCyclic'] else '')
+        w(f'{d}/system/decomposeParDict', 'dictionary', 'decomposeParDict',
+          f"numberOfSubdomains {P['nProcs']};\n{meth}\n{cons}\n")
     with open(f'{d}/Allrun', 'w') as f:
         f.write("#!/bin/sh\n# run on the host: ofdev container for OpenFOAM, host python for initT\n"
                 "cd ${0%/*} || exit 1\nC=$(cd .. && pwd)/$(basename $PWD)\n"
                 "/root/dem/of.sh \"cd /dem/runs/$(basename $PWD) && ./Allpre\"\n"
                 "python3 /home/user/deminterfoam/tools/evap/initT.py .\n"
-                "/root/dem/of.sh \"cd /dem/runs/$(basename $PWD) && evapInterFoam > log.evapInterFoam 2>&1\"\n")
+                + ("/root/dem/of.sh \"cd /dem/runs/$(basename $PWD) && evapInterFoam > log.evapInterFoam 2>&1\"\n"
+                   if P['nProcs'] == 1 else
+                   ("python3 /home/user/deminterfoam/tools/evap/manualDecomp.py .\n" if P['decomp'].startswith('manual') else "")
+                   + "/root/dem/of.sh \"cd /dem/runs/$(basename $PWD) && decomposePar -force > log.decomposePar 2>&1 && "
+                     f"mpirun -np {P['nProcs']} evapInterFoam -parallel > log.evapInterFoam 2>&1 && "
+                     "reconstructPar > log.reconstructPar 2>&1\"\n"))
     os.chmod(f'{d}/Allrun', 0o755)
 
 if __name__ == '__main__':
