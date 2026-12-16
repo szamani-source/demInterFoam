@@ -12,7 +12,9 @@ Water column bubbled from the bottom; 20 light spheres start at the bottom, 20 d
 | Surface tension | potential form + paraboloid curvature |
 | Contact | sphereContact, kn 2e4 N/m, e 0.9, mu 0.3; the sparger is a contact patch |
 
-Run: `NPROC=4 ./Allrun` (injects in serial for 1 ms, then 4 horizontal slabs). ~45 min to 2 s on 4 cores.
+Run: `NPROC=4 ./Allrun` (injects in serial for 1 ms, then 4 horizontal slabs). The 2 s results below were run
+before contacts across processors were added (see sphereContact); only particles passing
+each other across a slab boundary were affected. ~45 min to 2 s on 4 cores.
 Visualisation: `visualisation/export.py` (water surface + particle tracks), `plot_heights.py`, `render_column.py` (Cycles).
 
 ## Result (2 s, with the wall pressure-gradient fix, commit 6a4641b)

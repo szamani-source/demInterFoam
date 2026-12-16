@@ -28,8 +28,18 @@ Description
             collisionResolutionSteps 20;
         }
 
-    Limitations (v0.1): contacts between parcels on different processors
-    are not detected; one nearest wall contact per particle.
+    Parallel: parcels within reach of a processor boundary are sent to all
+    processors as referred (ghost) copies, as OpenFOAM's InteractionLists /
+    PairCollision do (Foundation and ESI lines alike): each processor
+    evaluates its real parcels against local and referred parcels and keeps
+    the force on its real parcel only (the owner of the other parcel does
+    the mirror evaluation). The contact law has no tangential history, so
+    no collision records need to travel. Wall faces of the whole mesh are
+    gathered into one triangulated surface, so a parcel near a processor
+    boundary also feels wall faces owned by the neighbour.
+
+    Limitations: one nearest wall contact per particle; cyclic patches are
+    not referred (no transform).
 
 \*---------------------------------------------------------------------------*/
 
@@ -43,6 +53,10 @@ Description
 #include <vector>
 #include <cmath>
 #include "Random.H"
+#include "processorPolyPatch.H"
+#include "triSurface.H"
+#include "triSurfaceSearch.H"
+#include "globalIndex.H"
 
 namespace Foam
 {
@@ -60,15 +74,29 @@ class SphereContact
         label nSteps_;
         scalar etaFactor_;
 
-        labelList wallFaces_;
-        autoPtr<indexedOctree<treeDataFace>> treePtr_;
+        //- Wall (and contactPatches) faces of the whole mesh, triangulated
+        autoPtr<triSurface> wallSurf_;
+        autoPtr<triSurfaceSearch> wallSearch_;
+
+        //- Local processor-boundary faces (for referring parcels)
+        labelList procFaces_;
+        autoPtr<indexedOctree<treeDataFace>> procTreePtr_;
+
+        //- Referred (ghost) parcel from another processor
+        struct Ghost
+        {
+            point x;
+            vector U;
+            vector w;
+            scalar d;
+            scalar m;
+        };
 
     // Private Member Functions
 
         void buildTree()
         {
             const polyMesh& mesh = this->owner().mesh();
-            DynamicList<label> faces;
             const wordList extra
             (
                 this->coeffDict().template getOrDefault<wordList>
@@ -76,36 +104,150 @@ class SphereContact
                     "contactPatches", wordList()
                 )
             );
+
+            // Wall faces fan-triangulated, gathered from all processors
+            DynamicList<point> pts;
+            DynamicList<labelledTri> tris;
+            DynamicList<label> pf;
             for (const polyPatch& pp : mesh.boundaryMesh())
             {
-                if (isA<wallPolyPatch>(pp) || extra.found(pp.name()))
+                if (isA<processorPolyPatch>(pp))
                 {
-                    forAll(pp, i)
+                    forAll(pp, i) pf.append(pp.start() + i);
+                    continue;
+                }
+                if (!(isA<wallPolyPatch>(pp) || extra.found(pp.name())))
+                {
+                    continue;
+                }
+                forAll(pp, i)
+                {
+                    const face& f = pp[i];
+                    const label p0 = pts.size();
+                    for (const label pi : f) pts.append(mesh.points()[pi]);
+                    for (label k = 1; k + 1 < f.size(); ++k)
                     {
-                        faces.append(pp.start() + i);
+                        tris.append(labelledTri(p0, p0 + k, p0 + k + 1, 0));
                     }
                 }
             }
-            wallFaces_.transfer(faces);
+            procFaces_.transfer(pf);
 
-            treeBoundBox bb(mesh.points());
-            bb.inflate(1e-4);
+            List<pointField> allPts(Pstream::nProcs());
+            List<List<labelledTri>> allTris(Pstream::nProcs());
+            allPts[Pstream::myProcNo()] = pts;
+            allTris[Pstream::myProcNo()] = tris;
+            Pstream::allGatherList(allPts);
+            Pstream::allGatherList(allTris);
+            DynamicList<point> gp;
+            DynamicList<labelledTri> gt;
+            forAll(allPts, proci)
+            {
+                const label off = gp.size();
+                gp.append(allPts[proci]);
+                for (labelledTri t : allTris[proci])
+                {
+                    t[0] += off; t[1] += off; t[2] += off;
+                    gt.append(t);
+                }
+            }
+            wallSearch_.clear();
+            wallSurf_.reset(new triSurface(List<labelledTri>(gt), pointField(gp)));
+            wallSearch_.reset(new triSurfaceSearch(wallSurf_()));
 
-            treePtr_.reset
-            (
-                new indexedOctree<treeDataFace>
+            procTreePtr_.clear();
+            if (procFaces_.size())
+            {
+                treeBoundBox bb(mesh.points());
+                bb.inflate(1e-4);
+                procTreePtr_.reset
                 (
-                    treeDataFace(true, mesh, wallFaces_),
-                    bb,
-                    8,
-                    10,
-                    3.0
-                )
-            );
+                    new indexedOctree<treeDataFace>
+                    (
+                        treeDataFace(true, mesh, procFaces_), bb, 8, 10, 3.0
+                    )
+                );
+            }
         }
 
-        //- Call f(p1, p2) for every pair closer than R1 + R2 + extra,
-        //  using a uniform bin grid (O(N) for uniform sizes)
+        //- Nearest wall point within sqrt(r2) of x
+        pointIndexHit nearestWall(const point& x, const scalar r2) const
+        {
+            if (!wallSearch_ || !wallSurf_().size())
+            {
+                return pointIndexHit();
+            }
+            return wallSearch_().tree().findNearest(x, r2);
+        }
+
+        //- Referred copies of the parcels of other processors that are
+        //  within 'reach' of a processor boundary (collective call)
+        std::vector<Ghost> gatherGhosts(const scalar reach) const
+        {
+            std::vector<Ghost> out;
+            if (!Pstream::parRun())
+            {
+                return out;
+            }
+            DynamicList<scalar> mine;
+            for (const auto& p : this->owner())
+            {
+                if (!procTreePtr_) break;
+                const pointIndexHit h =
+                    procTreePtr_->findNearest(p.position(), sqr(reach));
+                if (!h.hit()) continue;
+                const vector om(p.omega());
+                mine.append(p.position().x()); mine.append(p.position().y());
+                mine.append(p.position().z());
+                mine.append(p.U().x()); mine.append(p.U().y()); mine.append(p.U().z());
+                mine.append(om.x()); mine.append(om.y()); mine.append(om.z());
+                mine.append(p.d()); mine.append(p.mass());
+            }
+            List<scalarList> all(Pstream::nProcs());
+            all[Pstream::myProcNo()] = mine;
+            Pstream::allGatherList(all);
+            forAll(all, proci)
+            {
+                if (proci == Pstream::myProcNo()) continue;
+                const scalarList& l = all[proci];
+                for (label j = 0; j + 10 < l.size(); j += 11)
+                {
+                    Ghost g;
+                    g.x = point(l[j], l[j+1], l[j+2]);
+                    g.U = vector(l[j+3], l[j+4], l[j+5]);
+                    g.w = vector(l[j+6], l[j+7], l[j+8]);
+                    g.d = l[j+9];
+                    g.m = l[j+10];
+                    out.push_back(g);
+                }
+            }
+            return out;
+        }
+
+        //- Calls f(p, ghost) for every real parcel p within
+        //  0.5*(d_p + d_g) + extra of a ghost
+        template<class PType, class F>
+        static void forGhostPairs
+        (
+            std::vector<PType*>& ps,
+            const std::vector<Ghost>& gs,
+            const scalar extra,
+            F&& f
+        )
+        {
+            for (PType* p : ps)
+            {
+                for (const Ghost& g : gs)
+                {
+                    const scalar r = 0.5*(p->d() + g.d) + extra;
+                    if (magSqr(g.x - p->position()) < r*r)
+                    {
+                        f(*p, g);
+                    }
+                }
+            }
+        }
+
         template<class PType, class F>
         static void forNearPairs
         (
@@ -290,14 +432,9 @@ public:
             if (possible) break;
             const scalar R1 = 0.5*p1->d();
             const scalar reach1 = mag(p1->U())*dt + 0.1*R1;
-            if (treePtr_.valid())
+            if (nearestWall(p1->position(), sqr(R1 + reach1)).hit())
             {
-                const pointIndexHit hit =
-                    treePtr_->findNearest(p1->position(), sqr(R1 + reach1));
-                if (hit.hit())
-                {
-                    possible = true;
-                }
+                possible = true;
             }
         }
         if (!possible)
@@ -320,6 +457,22 @@ public:
                         possible = true;
                     }
                 }
+            );
+        }
+
+        // Referred parcels near processor boundaries (collective)
+        {
+            scalar dMax = 0;
+            for (const auto* p : ps) dMax = max(dMax, p->d());
+            reduce(dMax, maxOp<scalar>());
+            reduce(uMax, maxOp<scalar>());
+            const scalar extra = 2*uMax*dt + 0.1*dMax;
+            const std::vector<Ghost> gs = gatherGhosts(dMax + extra);
+            std::vector<const typename CloudType::parcelType*> cps(ps);
+            forGhostPairs
+            (
+                cps, gs, extra,
+                [&](const auto&, const Ghost&) { possible = true; }
             );
         }
 
@@ -378,14 +531,46 @@ public:
             }
         );
 
-        // Particle-wall
-        if (treePtr_.valid())
+        // Real-referred pairs: force on the real parcel only
+        {
+            scalar dMax = 0;
+            for (const auto* p : ps) dMax = max(dMax, p->d());
+            reduce(dMax, maxOp<scalar>());
+            const std::vector<Ghost> gs = gatherGhosts(dMax);
+            forGhostPairs
+            (
+                ps, gs, 0,
+                [&](auto& p1, const Ghost& g)
+                {
+                    const scalar R1 = 0.5*p1.d();
+                    const scalar R2 = 0.5*g.d;
+                    const vector dx(g.x - p1.position());
+                    const scalar dist = mag(dx);
+                    const scalar overlap = R1 + R2 - dist;
+                    if (overlap <= 0 || dist < VSMALL)
+                    {
+                        return;
+                    }
+                    const vector n(dx/dist);
+                    const scalar m1 = p1.mass(), m2 = g.m;
+                    vector F1, T1, T2;
+                    contact
+                    (
+                        n, overlap, R1, R2, p1.U(), g.U,
+                        p1.omega(), g.w, m1*m2/(m1 + m2), F1, T1, T2
+                    );
+                    p1.f() += F1;
+                    p1.torque() += T1;
+                }
+            );
+        }
+
+        // Particle-wall (wall faces of the whole mesh)
         {
             for (auto& p : cloud)
             {
                 const scalar R = 0.5*p.d();
-                const pointIndexHit hit =
-                    treePtr_->findNearest(p.position(), sqr(R));
+                const pointIndexHit hit = nearestWall(p.position(), sqr(R));
                 if (!hit.hit())
                 {
                     continue;
