@@ -37,6 +37,7 @@ Description
 #include "vector2D.H"
 #include "basicKinematicCollidingCloud.H"
 #include "periodicImages.H"
+#include "particleCrust.H"
 #include "indexedOctree.H"
 #include "treeDataPoint.H"
 
@@ -56,6 +57,8 @@ public:
         vector omega;
         scalar d;
         scalar mass;
+        //- Locked into a rigid crust (parcel inactive), crust module
+        bool locked;
     };
 
 private:
@@ -508,6 +511,12 @@ private:
         List<vector> Fcap_;
         scalarList capPhi_;
 
+        //- Crust / locking module (constant/crustProperties; absent = off)
+        autoPtr<particleCrust> crust_;
+
+        //- Lock jammed shell particles and write the crust state
+        void updateCrust();
+
         //- Diffusion smoothing of deposited fields
         scalar smoothingBandwidth() const;
         void smoothScalar(scalarField& f) const;
@@ -624,6 +633,12 @@ public:
             const volVectorField& U,
             const volScalarField& p
         );
+
+        //- Crust module (nullptr when off)
+        const particleCrust* crust() const
+        {
+            return crust_.get();
+        }
 
         //- Unresolved coupling enabled
         bool unresolvedEnabled() const
