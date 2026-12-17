@@ -14,7 +14,7 @@
     (
         "phiHbyA",
         fvc::flux(HbyA)
-      + MRF.zeroFilter(fvc::interpolate(rho*rAU())*fvc::ddtCorr(U, phi, Uf))
+      + coupling.ddtCorrCoeff()*MRF.zeroFilter(fvc::interpolate(rho*rAU())*fvc::ddtCorr(U, phi, Uf))
     );
     MRF.makeRelative(phiHbyA);
 
@@ -28,7 +28,7 @@
     surfaceScalarField phig
     (
         (
-            mixture.surfaceTensionForce()
+            coupling.surfaceTensionForce(alpha1)
           - ghf*fvc::snGrad(rho)
         )*rAUf*mesh.magSf()
     );
@@ -44,6 +44,11 @@
         (
             fvm::laplacian(rAUf, p_rgh) == fvc::div(phiHbyA)
         );
+        if (evapActive)
+        {
+            // Phase-change dilatation: div(U) = divPC
+            p_rghEqn += phaseChangePtr().divPC;
+        }
 
         p_rghEqn.setReference(pRefCell, getRefCellValue(p_rgh, pRefCell));
 

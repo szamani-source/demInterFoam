@@ -1,0 +1,12 @@
+FoamFile { version 2.0; format ascii; class dictionary; object resolvedCouplingProperties; }
+contactAngle    60;
+nSample         5;
+nExtrapolation  2;
+projection      true;
+maxParticleCo   0.2;
+contactLineForce false;
+correctNormal false;
+extrapolation fujita;
+nPseudo 30;
+curvature paraboloid;
+correctNormal false;

@@ -1,0 +1,64 @@
+// Evaporation module: vapour mass fraction in the gas (as in
+// compressibleDemInterFoam). Liquid cells hold the saturation value; across
+// liquid/gas faces the diffusive flux is replaced by the implicit interface
+// coupling YcG (Ys - Yv); evaporated mass enters through psiG.
+if (evapActive)
+{
+    volScalarField& Yv = YvPtr();
+    const volScalarField& T = TPtr();
+    volScalarField& alphaRho2 = alphaRho2Ptr();
+    interfaceEvaporation& pc = phaseChangePtr();
+    alphaRho2 = alpha2*rho2;
+
+    surfaceScalarField alphaRhoPhi2
+    (
+        "alphaRhoPhi2",
+        (phi - advector.alphaPhi())*rho2
+    );
+    const bool epsFormY = coupling.unresolvedEnabled();
+    if (epsFormY)
+    {
+        // Fluid-fraction form (gas volume = alphac alpha2 per cell volume)
+        alphaRho2 *= coupling.alphac();
+        alphaRhoPhi2 *= alphacf;
+    }
+    const volScalarField::Internal contErr2
+    (
+        (fvc::ddt(alphaRho2) + fvc::div(alphaRhoPhi2))()
+    );
+    volScalarField rhoD
+    (
+        "rhoD",
+        rho2*dimensionedScalar(sqr(dimLength)/dimTime, pc.evap.D0)*pos0(T)
+    );
+    forAll(rhoD, celli)
+    {
+        rhoD[celli] = rho2.value()*pc.evap.D(T[celli], pc.pAmbient);
+    }
+    rhoD.correctBoundaryConditions();
+    surfaceScalarField rhoDf
+    (
+        "rhoDf", fvc::interpolate(rhoD)*(1 - pc.interfaceFace)
+    );
+    if (epsFormY)
+    {
+        rhoDf *= alphacf;
+    }
+
+    fvScalarMatrix YEqn
+    (
+        fvm::ddt(alphaRho2, Yv) + fvm::div(alphaRhoPhi2, Yv)
+      - fvm::Sp(contErr2, Yv)
+      - fvm::laplacian(rhoDf, Yv)
+     ==
+        pc.YsPsiG - fvm::Sp(pc.psiG(), Yv)
+      + pc.YcYsG - fvm::Sp(pc.YcG, Yv)
+      + fvOptions(alphaRho2, Yv)
+    );
+    YEqn.setValues(pc.liquidCells, pc.liquidYs);
+    YEqn.relax();
+    fvOptions.constrain(YEqn);
+    YEqn.solve();
+    fvOptions.correct(Yv);
+    Yv.clamp_range(0, 1);
+}

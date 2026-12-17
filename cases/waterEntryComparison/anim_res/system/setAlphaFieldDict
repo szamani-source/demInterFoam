@@ -1,0 +1,2 @@
+FoamFile { version 2.0; format ascii; class dictionary; object setAlphaFieldDict; }
+field alpha.water; type plane; origin (0 0 0.02); normal (0 0 -1);

@@ -52,8 +52,15 @@ Description
 #include "fvOptions.H"
 #include "basicKinematicCollidingCloud.H"
 #include "resolvedCoupling.H"
+#include "interfaceEvaporation.H"
+#include "suspensionModel.H"
+#include "dropFrame.H"
+#include "capillaryTimeStep.H"
+#include "isoAdvection.H"
 #include "CorrectPhi.H"
 #include "fvcSmooth.H"
+#include "cyclicPolyPatch.H"
+#include "processorCyclicPolyPatch.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -76,6 +83,9 @@ int main(int argc, char *argv[])
     #include "initContinuityErrs.H"
     #include "createDyMControls.H"
     #include "createFields.H"
+    #include "createHeatEvap.H"
+    #include "createSuspension.H"
+    #include "refreshCoupledPatches.H"
     #include "createAlphaFluxes.H"
     #include "initCorrectPhi.H"
     #include "createUfIfPresent.H"
@@ -109,6 +119,21 @@ int main(int argc, char *argv[])
             {
                 runTime.setDeltaT(dtP);
             }
+
+            // Capillary time-step limit (optional, capillaryDtCoeff > 0)
+            if (adjustTimeStep && capillaryDtCoeff > 0)
+            {
+                capillaryDt.limit
+                (
+                    runTime,
+                    alpha1,
+                    scalarField
+                    (
+                        mesh.nCells(),
+                        0.5*(mixture.rho1().value() + mixture.rho2().value())
+                    )
+                );
+            }
         }
 
         ++runTime;
@@ -121,11 +146,26 @@ int main(int argc, char *argv[])
         coupling.moveParticles();
         scalar tc1 = runTime.elapsedCpuTime();
         coupling.updateSolidFraction();
+        coupling.updateFluidFraction(U, mixture.mu()());
+        alphacf = fvc::interpolate(coupling.alphac());
         scalar tc2 = runTime.elapsedCpuTime();
         coupling.extrapolateAlpha(alpha1);
         scalar tc3 = runTime.elapsedCpuTime();
         alpha2 = 1.0 - alpha1;
         rho == alpha1*rho1 + alpha2*rho2;
+
+        // The extrapolation into the particles (and the liquid-volume
+        // correction) rewrites alpha, and so rho, without any mass flux.
+        // Re-base the old-time density so ddt(rho, U) does not read that
+        // as a momentum change (rho - rho0) U0/dt, which the forcing then
+        // cancels and reports as a force on the particle (about rho U^2 A
+        // for a particle crossing the free surface)
+        if (coupling.syncRhoOld())
+        {
+            rho.oldTime() == rho;
+        }
+
+        #include "heatEvapPhaseChange.H"
 
         // --- Pressure-velocity PIMPLE corrector loop
         while (pimple.loop())
@@ -170,7 +210,15 @@ int main(int argc, char *argv[])
             }
 
             #include "alphaControls.H"
-            #include "alphaEqnSubCycle.H"
+            if (useIsoAdvector)
+            {
+                // Geometric VoF (isoAdvector + plicRDF/isoAlpha reconstruction)
+                #include "alphaEqnSubCycleIso.H"
+            }
+            else
+            {
+                #include "alphaEqnSubCycle.H"
+            }
 
             mixture.correct();
 
@@ -179,12 +227,28 @@ int main(int argc, char *argv[])
                 continue;
             }
 
-            #include "UEqn.H"
-
-            // --- Pressure corrector loop
-            while (pimple.correct())
+            if (coupling.unresolvedEnabled())
             {
-                #include "pEqn.H"
+                // Volume-averaged (model A) equations, MPPICInterFoam form
+                #include "UEqnUnresolved.H"
+                #include "TEqn.H"
+                #include "YEqn.H"
+                while (pimple.correct())
+                {
+                    #include "pEqnUnresolved.H"
+                }
+            }
+            else
+            {
+                #include "UEqn.H"
+                #include "TEqn.H"
+                #include "YEqn.H"
+
+                // --- Pressure corrector loop
+                while (pimple.correct())
+                {
+                    #include "pEqn.H"
+                }
             }
 
             if (pimple.turbCorr())
@@ -193,15 +257,22 @@ int main(int argc, char *argv[])
             }
         }
 
+        if (suspPtr)
+        {
+            suspPtr->correct(alpha1, advector.alphaPhi(), muLSusp);
+        }
+
         // --- Rigid-body forcing, particle force/torque, projection
         scalar tc4 = runTime.elapsedCpuTime();
         coupling.correctVelocity(U, phi, p_rgh);
+        coupling.addUnresolvedForces(U, p);
         scalar tc5 = runTime.elapsedCpuTime();
         Info<< "CPU: DEM " << tc1-tc0 << " lambda " << tc2-tc1
             << " extrap " << tc3-tc2 << " fluid " << tc4-tc3
             << " forcing " << tc5-tc4 << endl;
         mu = mixture.mu();
         coupling.info();
+        coupling.logEnergy(U);
 
         runTime.write();
 

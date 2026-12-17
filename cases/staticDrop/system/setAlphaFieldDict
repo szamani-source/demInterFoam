@@ -1,0 +1,2 @@
+FoamFile { version 2.0; format ascii; class dictionary; object setAlphaFieldDict; }
+field alpha.water; type sphere; origin (0.01 0.01 0.01); radius 0.0025;

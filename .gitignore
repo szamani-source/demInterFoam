@@ -5,3 +5,5 @@ log.*
 postProcessing/
 [0-9]*.[0-9]*/
 !0.orig/
+**/Make/linux64*
+__pycache__/

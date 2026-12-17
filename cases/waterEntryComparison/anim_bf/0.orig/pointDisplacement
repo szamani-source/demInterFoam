@@ -1,0 +1,12 @@
+FoamFile { version 2.0; format ascii; class pointVectorField; object pointDisplacement; }
+dimensions [0 1 0 0 0 0 0];
+internalField uniform (0 0 0);
+boundaryField
+{
+    sphere { type calculated; value uniform (0 0 0); }
+    side { type fixedNormalSlip; n (1 0 0); value uniform (0 0 0); }
+    bottom { type fixedValue; value uniform (0 0 0); }
+    atmosphere { type fixedValue; value uniform (0 0 0); }
+    front { type wedge; }
+    back { type wedge; }
+}
