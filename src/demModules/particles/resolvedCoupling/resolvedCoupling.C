@@ -166,7 +166,7 @@ Foam::resolvedCoupling::resolvedCoupling
     inertiaForce_(dict_.getOrDefault<word>("inertiaForce", "moving")),
     probeOffset_(dict_.getOrDefault<scalar>("probeOffset", 1.5)),
     probeExtrapolate_(dict_.getOrDefault<bool>("probeExtrapolate", true)),
-    probeGaugePressure_(dict_.getOrDefault<bool>("probeGaugePressure", false)),
+    probeGaugePressure_(dict_.getOrDefault<bool>("probeGaugePressure", true)),
     blendRe_(dict_.getOrDefault<vector2D>("forceBlendRe", vector2D(10, 100))),
     surfaceOffset_(dict_.getOrDefault<scalar>("surfaceOffset", 1.5)),
     shellST_(dict_.getOrDefault<bool>("shellSurfaceTension", true)),
@@ -413,6 +413,7 @@ Foam::resolvedCoupling::resolvedCoupling
         Info<< "resolvedCoupling: implicit added mass (unresolved)" << endl;
     }
     implicitDrag_ = dict_.getOrDefault<bool>("implicitDrag", false);
+    stokesDragFloor_ = dict_.getOrDefault<bool>("stokesDragFloor", true);
     kernelPhaseWeighting_ =
         dict_.getOrDefault<bool>("kernelPhaseWeighting", false);
     kernelSkin_ = dict_.getOrDefault<scalar>("kernelSkin", 0);

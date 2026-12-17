@@ -617,7 +617,7 @@ Foam::scalar Foam::resolvedCoupling::dragCoeff
     const scalar A = constant::mathematical::pi/4*d*d;
     // beta = 0.5 Cd rho A eps^(2-chi) |Ur|; as Ur -> 0 use the Stokes limit
     // through Cd ~ 23/Re: beta -> 0.5*23*mu*A/(eps d) eps^(2-chi)
-    if (implicitDrag_ && Re <= 1e-6)
+    if (stokesDragFloor_ && Re <= 1e-6)
     {
         // Below the Re floor the expression above tends to zero with Ur
         // (Cd is frozen at Re = 1e-6); use the Stokes value instead, which

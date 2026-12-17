@@ -316,6 +316,8 @@ private:
         //  particles in liquid); gives the exact terminal velocity.
         //  Off by default (explicit kick, validated cases unchanged)
         bool implicitDrag_;
+        //- Stokes drag below the Re floor (default on; Sia 2026-12-17)
+        bool stokesDragFloor_;
 
         //- Kernel weights times the fraction of the particle's own phase
         //  (alpha in the liquid, 1 - alpha in the gas), renormalised: a
