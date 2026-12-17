@@ -37,25 +37,34 @@ Foam::particleCrust::particleCrust(const fvMesh& mesh)
             IOobject::MUST_READ, IOobject::NO_WRITE
         )
     ),
-    criterion_(dict_.getOrDefault<word>("criterion", "contacts")),
-    zLock_(dict_.getOrDefault<label>("zLock", 4)),
+    criterion_(dict_.getOrDefault<word>("criterion", "coverage")),
+    zLock_(dict_.getOrDefault<label>("zLock", criterion_ == "coverage" ? 3 : 4)),
     contactTol_(dict_.getOrDefault<scalar>("contactTol", 0.02)),
     phiLock_(dict_.getOrDefault<scalar>("phiLock", 0.55)),
+    coverageLock_(dict_.getOrDefault<scalar>("coverageLock", 0.8)),
     nLockSteps_(dict_.getOrDefault<label>("nLockSteps", 5)),
     lockFraction_(dict_.getOrDefault<scalar>("lockFraction", 0.5)),
     centre_(dict_.getOrDefault<point>("centre", point::zero)),
     diffusionExponent_(dict_.getOrDefault<scalar>("diffusionExponent", 1)),
     writeInterval_(max(dict_.getOrDefault<label>("writeInterval", 10), 1)),
     fDomain_(1),
+    jammed_(false),
+    jamSteps_(0),
+    coverage_(0),
     tLock_(-1),
     RLock_(-1),
     nCalls_(0)
 {
-    if (criterion_ != "contacts" && criterion_ != "solidsFraction")
+    if
+    (
+        criterion_ != "coverage" && criterion_ != "contacts"
+     && criterion_ != "solidsFraction"
+    )
     {
         FatalIOErrorInFunction(dict_)
             << "criterion " << criterion_
-            << ": expected contacts or solidsFraction" << exit(FatalIOError);
+            << ": expected coverage, contacts or solidsFraction"
+            << exit(FatalIOError);
     }
 
     // Symmetry planes (non-processor patches have the same index on every
@@ -98,7 +107,8 @@ Foam::particleCrust::particleCrust(const fvMesh& mesh)
     fDomain_ = Foam::pow(0.5, scalar(nThrough));
 
     Info<< "Crust module (constant/crustProperties): criterion "
-        << criterion_ << ", zLock " << zLock_ << ", contactTol "
+        << criterion_ << ", coverageLock " << coverageLock_
+        << ", zLock " << zLock_ << ", contactTol "
         << contactTol_ << ", phiLock " << phiLock_ << ", nLockSteps "
         << nLockSteps_ << ", centre " << centre_ << ", domain fraction "
         << fDomain_ << ", diffusionExponent " << diffusionExponent_ << endl;
@@ -116,7 +126,8 @@ Foam::particleCrust::particleCrust(const fvMesh& mesh)
         );
         os_()
             << "# t nLocked nTotal fLocked rLockedMean rCrustIn rCrustOut"
-            << " porosity rFront Vliquid Rliquid tLock RLock" << nl
+            << " porosity rFront Vliquid Rliquid tLock RLock coverage"
+            << " nSurface" << nl
             << "# radii from centre " << centre_ << ", domain fraction "
             << fDomain_ << nl;
     }
@@ -231,6 +242,94 @@ Foam::label Foam::particleCrust::update
     labelList nMirror;
     contacts(x, d, periodic, nbr, nMirror);
 
+    label nNew = 0;
+
+    // Surface coverage: projected area of the particles cut by the liquid
+    // surface (and of locked particles) over the area of the sphere through
+    // their centres, within the domain
+    {
+        scalar A = 0, rS = 0;
+        label nS = 0;
+        for (label i = 0; i < np; ++i)
+        {
+            if (!atSurface[i]) continue;
+            A += constant::mathematical::pi*sqr(0.5*d[i]);
+            rS += mag(x[i] - centre_);
+            ++nS;
+        }
+        nSurface_ = nS;
+        coverage_ = 0;
+        if (nS > 0)
+        {
+            rS /= nS;
+            coverage_ =
+                A/(fDomain_*4*constant::mathematical::pi*max(sqr(rS), VSMALL));
+        }
+    }
+
+    if (criterion_ == "coverage")
+    {
+        // The skin is jammed once its coverage has stayed above
+        // coverageLock for nLockSteps steps (random close packing of
+        // frictional discs: ~0.77-0.84). From then on: surface particles
+        // with a contact lock, and the network below them locks through
+        // particles with at least zLock contacts.
+        for (label i = 0; i < np; ++i)
+        {
+            if (locked[i]) jammed_ = true;   // restart with locks
+        }
+        if (!jammed_)
+        {
+            jamSteps_ = (coverage_ >= coverageLock_) ? jamSteps_ + 1 : 0;
+            if (jamSteps_ >= nLockSteps_)
+            {
+                jammed_ = true;
+                Info<< "Crust: surface jammed, coverage " << coverage_
+                    << " (" << nSurface_ << " surface particles)" << endl;
+            }
+        }
+        if (!jammed_)
+        {
+            return 0;
+        }
+        for (label i = 0; i < np; ++i)
+        {
+            if
+            (
+                !locked[i] && atSurface[i]
+             && nbr[i].size() + nMirror[i] >= 1
+            )
+            {
+                locked[i] = true;
+                ++nNew;
+            }
+        }
+        bool changed = true;
+        while (changed)
+        {
+            changed = false;
+            for (label i = 0; i < np; ++i)
+            {
+                if (locked[i]) continue;
+                if (nbr[i].size() + nMirror[i] < zLock_ && !atSurface[i])
+                {
+                    continue;
+                }
+                for (const label j : nbr[i])
+                {
+                    if (locked[j])
+                    {
+                        locked[i] = true;
+                        ++nNew;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        return nNew;
+    }
+
     // Jammed: enough contacts (or a dense enough neighbourhood)
     boolList jammed(np, false);
     for (label i = 0; i < np; ++i)
@@ -260,7 +359,6 @@ Foam::label Foam::particleCrust::update
     jamCount_.transfer(newCount);
 
     // Lock: ready and on the surface, then through the jammed network
-    label nNew = 0;
     for (label i = 0; i < np; ++i)
     {
         if (ready[i] && !locked[i] && atSurface[i])
@@ -372,7 +470,7 @@ void Foam::particleCrust::write
             << mesh_.time().value() << ' ' << nL << ' ' << np << ' ' << fL
             << ' ' << rMean << ' ' << rCi << ' ' << rCo << ' ' << poro
             << ' ' << rF << ' ' << Vl << ' ' << Rl << ' ' << tLock_ << ' '
-            << RLock_ << nl;
+            << RLock_ << ' ' << coverage_ << ' ' << nSurface_ << nl;
         os_().flush();
     }
 }

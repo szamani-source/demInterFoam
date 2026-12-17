@@ -16,7 +16,17 @@ Description
     compressed and particles are expelled.
 
     Model (cell-scale porous shell, resolved in 3D):
-      - A particle is jammed when it has at least zLock contacts
+      - criterion coverage (default): the skin of particles cut by the
+        liquid surface is jammed once its coverage (projected particle area
+        over the area of the sphere through their centres, within the
+        domain) has stayed above coverageLock (default 0.8; random close
+        packing of frictional discs ~0.77-0.84) for nLockSteps steps. Then
+        every surface particle with a contact locks, and the network below
+        locks through particles with at least zLock (default 3) contacts
+        that touch a locked one; particles caught later lock when they
+        touch the crust. One drop per case (radii from 'centre').
+      - criterion contacts (local, locks small clusters early): a particle
+        is jammed when it has at least zLock contacts
         (centre distance < (R1 + R2)(1 + contactTol), mirror images across
         symmetry planes and periodic images included), or, with
         criterion solidsFraction, when the kernel solids fraction around it
@@ -48,8 +58,9 @@ Description
       (1/8 for an octant) is found from the symmetry planes through it.
 
     constant/crustProperties (absent: module off)
-        criterion       contacts;   // contacts | solidsFraction
-        zLock           4;          // contacts for a jammed particle
+        criterion       coverage;   // coverage | contacts | solidsFraction
+        coverageLock    0.8;        // coverage criterion
+        zLock           3;          // contacts (4 for criterion contacts)
         contactTol      0.02;       // gap tolerance (fraction of R1 + R2)
         phiLock         0.55;       // solidsFraction criterion
         nLockSteps      5;          // consecutive jammed steps before lock
@@ -83,6 +94,7 @@ class particleCrust
     label zLock_;
     scalar contactTol_;
     scalar phiLock_;
+    scalar coverageLock_;
     label nLockSteps_;
     scalar lockFraction_;
     point centre_;
@@ -95,6 +107,13 @@ class particleCrust
 
     //- Fraction of the full sphere around centre covered by the domain
     scalar fDomain_;
+
+    //- Coverage criterion: skin jammed, consecutive steps above
+    //  coverageLock, last coverage and number of surface particles
+    bool jammed_;
+    label jamSteps_;
+    scalar coverage_;
+    label nSurface_ = 0;
 
     //- Consecutive jammed steps, by (origProc, origId)
     HashTable<label, labelPair, labelPair::hasher> jamCount_;
