@@ -6,6 +6,7 @@ EXE_INC = \
     -I../../src/demModules/frame \
     -I../../src/demModules/interface/capillaryTimeStep \
     -I../../src/demModules/evaporation \
+    -I../../src/demModules/suspension \
     -I../../src/demModules/interface/plicRDFperiodic \
     -I$(FOAM_SOLVERS)/multiphase/VoF \
     -I$(LIB_SRC)/phaseSystemModels/twoPhaseInter/incompressibleInterPhaseTransportModel/lnInclude \

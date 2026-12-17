@@ -6,5 +6,6 @@ interface/plicRDFperiodic/plicRDFperiodic.C
 frame/dropFrame.C
 interface/capillaryTimeStep/capillaryTimeStep.C
 evaporation/interfaceEvaporation.C
+suspension/suspensionModel.C
 
 LIB = $(FOAM_USER_LIBBIN)/libdemModules

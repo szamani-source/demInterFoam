@@ -7,6 +7,7 @@ EXE_INC = \
     -Iinterface/capillaryTimeStep \
     -Iframe \
     -Ievaporation \
+    -Isuspension \
     -I$(FOAM_SOLVERS)/multiphase/VoF \
     -I$(LIB_SRC)/phaseSystemModels/twoPhaseInter/incompressibleInterPhaseTransportModel/lnInclude \
     -I$(LIB_SRC)/phaseSystemModels/twoPhaseInter/VoFphaseIncompressibleTurbulenceModels/lnInclude \

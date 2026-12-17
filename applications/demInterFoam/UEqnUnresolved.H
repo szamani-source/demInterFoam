@@ -26,6 +26,10 @@
         fvOptions(rho, U)
     );
 
+    if (suspPtr)
+    {
+        UEqn += suspPtr->divExtraStress(U);
+    }
     UEqn.relax();
 
     fvOptions.constrain(UEqn);

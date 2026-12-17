@@ -53,6 +53,7 @@ Description
 #include "basicKinematicCollidingCloud.H"
 #include "resolvedCoupling.H"
 #include "interfaceEvaporation.H"
+#include "suspensionModel.H"
 #include "dropFrame.H"
 #include "capillaryTimeStep.H"
 #include "isoAdvection.H"
@@ -83,6 +84,7 @@ int main(int argc, char *argv[])
     #include "createDyMControls.H"
     #include "createFields.H"
     #include "createHeatEvap.H"
+    #include "createSuspension.H"
     #include "refreshCoupledPatches.H"
     #include "createAlphaFluxes.H"
     #include "initCorrectPhi.H"
@@ -253,6 +255,11 @@ int main(int argc, char *argv[])
             {
                 turbulence->correct();
             }
+        }
+
+        if (suspPtr)
+        {
+            suspPtr->correct(alpha1, advector.alphaPhi(), muLSusp);
         }
 
         // --- Rigid-body forcing, particle force/torque, projection
