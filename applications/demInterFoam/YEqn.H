@@ -53,6 +53,16 @@ if (evapActive)
         }
     }
 
+    if (suspPtr && suspPtr->crustActive())
+    {
+        // Continuum crust: vapour diffusion through its pores
+        rhoDf *= pow
+        (
+            fvc::interpolate(1 - suspPtr->sCrust()),
+            suspPtr->crustDiffusionExponent()
+        );
+    }
+
     fvScalarMatrix YEqn
     (
         fvm::ddt(alphaRho2, Yv) + fvm::div(alphaRhoPhi2, Yv)

@@ -43,6 +43,23 @@ Description
         alphaMin   1e-3;
         nIter      2;       // Picard passes on D(c), (1 - c)^n
 
+    Crust (locking, milestone M1), crust true:
+        A wet cell whose c has reached cLock*cMax and that touches a dry
+        cell (the surface) or a crust cell locks: its solids alpha*c move to
+        the immobile crust field sCrust (solids volume per cell volume) and
+        c = 0 there. Solids faces into and out of crust cells are closed, so
+        the crust filters the solids of the liquid that still passes through
+        it and grows inward; the liquid itself recedes freely through the
+        crust. Solids left in a cell that dries out are deposited in sCrust
+        (no solids lost). Fluid feedback: Kozeny-Carman drag
+        180 mu s^2/(d^2 (1-s)^3) U in crust cells (darcy) and vapour
+        diffusion rho D (1 - s)^n (diffusionExponent) in YEqn.
+        crust       false;
+        cLock       0.95;     // fraction of cMax
+        dCrust      3e-6;     // particle diameter for the drag
+        darcy       true;
+        diffusionExponent 1.5;
+
     Parallel: face terms are surfaceFields (processor and cyclic faces
     included); cS carries cyclic patches where the mesh has them.
 
@@ -72,6 +89,12 @@ class suspensionModel
     volScalarField cS_;
     volScalarField muExtra_;
 
+    // Crust (locking) option
+    bool crust_;
+    scalar cLock_, dCrust_, diffusionExponent_;
+    bool darcy_;
+    autoPtr<volScalarField> sCrustPtr_;
+
 public:
 
     suspensionModel(const fvMesh& mesh, const volScalarField& alpha1);
@@ -88,6 +111,14 @@ public:
     tmp<fvVectorMatrix> divExtraStress(volVectorField& U) const;
 
     const volScalarField& c() const { return cS_; }
+
+    //- Crust option on
+    bool crustActive() const { return crust_; }
+
+    //- Locked solids volume per cell volume (crust option)
+    const volScalarField& sCrust() const { return sCrustPtr_(); }
+
+    scalar crustDiffusionExponent() const { return diffusionExponent_; }
 };
 
 }
