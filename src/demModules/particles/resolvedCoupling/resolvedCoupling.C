@@ -457,6 +457,19 @@ Foam::resolvedCoupling::resolvedCoupling
         << ", extrapolation = " << extrapolationModel_
         << ", curvature = " << curvatureModel_
         << ", projection = " << project_ << nl << endl;
+
+    // Crust / locking module (milestone M1): constant/crustProperties
+    if (particleCrust::present(mesh_))
+    {
+        if (!unresolved_ || !unresolvedCapillary_)
+        {
+            FatalErrorInFunction
+                << "constant/crustProperties needs point particles with the"
+                << " sub-cell capillary model (unresolved true;"
+                << " unresolvedCapillary true;)" << exit(FatalError);
+        }
+        crust_.reset(new particleCrust(mesh_));
+    }
 }
 
 
@@ -464,8 +477,9 @@ Foam::resolvedCoupling::resolvedCoupling
 
 void Foam::resolvedCoupling::gatherParticles()
 {
-    // Pack local parcels: procId id x(3) U(3) omega(3) d mass = 13 values
-    const label nv = 13;
+    // Pack local parcels: procId id x(3) U(3) omega(3) d mass locked
+    // = 14 values
+    const label nv = 14;
 
     List<scalarList> all(Pstream::nProcs());
     scalarList& mine = all[Pstream::myProcNo()];
@@ -511,6 +525,7 @@ void Foam::resolvedCoupling::gatherParticles()
         mine[i++] = om.x(); mine[i++] = om.y(); mine[i++] = om.z();
         mine[i++] = p.d();
         mine[i++] = p.nParticle()*p.mass();
+        mine[i++] = p.active() ? 0 : 1;
     }
 
     Pstream::allGatherList(all);
@@ -528,6 +543,7 @@ void Foam::resolvedCoupling::gatherParticles()
             pi.omega = vector(l[j+8], l[j+9], l[j+10]);
             pi.d = l[j+11];
             pi.mass = l[j+12];
+            pi.locked = (l[j+13] > 0.5);
             parts.append(pi);
         }
     }
@@ -547,6 +563,13 @@ void Foam::resolvedCoupling::moveParticles()
     {
         for (auto& p : cloud_)
         {
+            if (crust_ && !p.active())
+            {
+                // Locked into the crust: no motion
+                p.U() = Zero;
+                p.angularMomentum() = Zero;
+                continue;
+            }
             const scalar m = p.nParticle()*p.mass();
             vector F(m*g);
             vector T(Zero);
@@ -608,6 +631,17 @@ void Foam::resolvedCoupling::moveParticles()
     }
     impulse(1.0);
     cloud_.evolve();
+    if (crust_)
+    {
+        for (auto& p : cloud_)
+        {
+            if (!p.active())
+            {
+                p.U() = Zero;
+                p.angularMomentum() = Zero;
+            }
+        }
+    }
 }
 
 
