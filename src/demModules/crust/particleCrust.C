@@ -429,7 +429,13 @@ void Foam::particleCrust::write
             fDomain_*4.0/3.0*pi*(pow3(rCo) - pow3(max(rCi, 0.0)));
         poro = (Vshell > VSMALL) ? 1 - Vs/Vshell : -1;
     }
-    if (tLock_ < 0 && nL > 0 && fL >= lockFraction_)
+    // A restart from a time with locks already in place: the lock time is
+    // in the earlier run's crust.dat, not this one's start time
+    if (nCalls_ == 1 && nL > 0)
+    {
+        lockedAtStart_ = true;
+    }
+    if (!lockedAtStart_ && tLock_ < 0 && nL > 0 && fL >= lockFraction_)
     {
         tLock_ = mesh_.time().value();
         RLock_ = rCo;

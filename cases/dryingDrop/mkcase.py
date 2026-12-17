@@ -14,7 +14,9 @@ Usage: mkcase.py <base> <out> [method=dem] [phi=0.1] [F=50] [seed=1] key=val...
            accel=diff scales vapour diffusivity and gas conductivity instead
            (unstable above F ~ 10).
 Options: liquidSink (sharp), contactAngle (deg, 30), endTime (s, 0.004), overlap (0.01),
-         sigma (0.072), kp (1: kernelPhaseWeighting)
+         sigma (0.072), kp (1: kernelPhaseWeighting),
+         crust (0: off; 1: constant/crustProperties, coverage criterion,
+                diffusionExponent 1.5, and residualEvaporation on)
 """
 import json, math, os, re, shutil, sys
 import numpy as np
@@ -178,6 +180,14 @@ if method.startswith("mppic"):
     s += "packingStress true;\npackPs %g;\npackBeta 3;\npackThetaCp 0.6;\npackEps 0.01;\n" % Ps
 s += "// drying-drop method: %s\n" % method
 w("constant/resolvedCouplingProperties", s)
+
+if opt.get("crust", "0") == "1":
+    w("constant/crustProperties",
+      "FoamFile { version 2.0; format ascii; class dictionary; object crustProperties; }\n"
+      "criterion coverage;\ncoverageLock 0.8;\nzLock 3;\ncontactTol 0.02;\nnLockSteps 5;\n"
+      "centre (0 0 0);\ndiffusionExponent 1.5;\nwriteInterval 10;\n")
+    with open(os.path.join(out, "constant/evaporationProperties"), "a") as fe:
+        fe.write("residualEvaporation true;\n")
 
 w("Allrun", """#!/bin/sh
 cd ${0%%/*} || exit 1
