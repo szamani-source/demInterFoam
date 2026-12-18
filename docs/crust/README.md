@@ -35,10 +35,11 @@ criterion coverage; coverageLock 0.8; zLock 3; contactTol 0.02; nLockSteps 5;
 lockFraction 0.5; centre (0 0 0); diffusionExponent 1.5; writeInterval 10;
 ```
 
-Companion options (all default off; on in `mkcase.py crust=1` cases):
+Companion options (on in `mkcase.py crust=1` cases; `conserveLiquidVolumeFluidFraction` is the default since
+2026-12-18, the others default off):
 
 ```
-// constant/resolvedCouplingProperties: liquid-volume correction counts alpha*alphac*V (needed with point particles)
+// constant/resolvedCouplingProperties: liquid-volume correction counts alpha*alphac*V (default true; false = old alpha*V)
 conserveLiquidVolumeFluidFraction true;
 // constant/evaporationProperties: drain isolated cells with residualAlphaMin < alpha <= 0.5 (sub-cell droplet)
 residualEvaporation true; residualAlphaMin 1e-6;

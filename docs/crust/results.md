@@ -6,7 +6,7 @@ The runs below supersede the explicit DEM numbers in the next section. Those ear
 `conserveLiquidVolume` with point particles: it measured alpha*V while the sink and the reference count liquid as
 alpha*alphac*V, so once particles crowd the surface it added back up to 20% of the evaporated liquid per step
 (6.6% even without the crust). New option `conserveLiquidVolumeFluidFraction true` (resolvedCouplingProperties,
-default false) measures alpha*alphac*V; corrections drop to ~4e-4% per step. It also removed the CG/MP-PIC blow-ups.
+default true since 2026-12-18) measures alpha*alphac*V; corrections drop to ~4e-4% per step. It also removed the CG/MP-PIC blow-ups.
 `residualEvaporation true` (evaporationProperties, default false) drains isolated cells with alpha <= 0.5.
 Both are on in the crust cases (`mkcase.py crust=1`). Plot `test2_four_methods.png` (`compare_crust.py`).
 
@@ -27,6 +27,9 @@ Both are on in the crust cases (`mkcase.py crust=1`). Plot `test2_four_methods.p
 - Continuum serial vs 2 processors (split at x = 8 um through the shell), at 3.44 ms: crust solids 6.561 vs 6.557e-16
   m3 (0.07%), liquid 1.2365 vs 1.2407e-15 m3 (0.34%), max cell difference in sCrust 0.012.
 - Continuum without the crust is bit-identical to 6ae5970 (all fields after 0.34 ms).
+- Making `conserveLiquidVolumeFluidFraction` the default (2026-12-18): parallel-boundary regression unchanged (kernel
+  case bit-identical: box full of water; resolved/surface/contact cases do not use alphac). Bubble column (point
+  particles, free surface), 0.1 s: particles move by at most 0.022 mm, corrections 1e-4% per step either way.
 
 ## First run (2026-12-17, before the liquid-volume fix)
 
