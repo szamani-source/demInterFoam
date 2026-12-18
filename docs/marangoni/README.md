@@ -55,7 +55,7 @@ bit-identical (2e-5 s).
 ### 2. Thermocapillary two-layer benchmark (exact Stokes solution)
 
 Two fluid layers between walls, with a cosine temperature on the lower wall and a
-linear sigma(T). Exact steady Stokes solution after Pendse & Esmaeeli (2010),
+linear sigma(T). Exact steady Stokes solution after Pendse & Esmaeeli (2010) (plot `benchmark_two_layers.png`),
 `cases/marangoni/layers_exact.py`. Case generator: `mklayers.py`, scoring:
 `cmp_layers.py`, plot: `plot_layers.py`. The surface speed is 2.4 mm/s
 (Re ~ 0.02).
@@ -64,7 +64,7 @@ linear sigma(T). Exact steady Stokes solution after Pendse & Esmaeeli (2010),
 |---|---|---|
 | N = 16 | -8.8% | 0.060 |
 | N = 32 | -2.1% | 0.034 |
-| N = 64 | N64ERR | N64L2 |
+| N = 64 | -0.4% | 0.018 |
 | N = 32, unequal fluids (fluid 2 with half rho, mu, k) | -5.7% | 0.049 |
 | N = 32, compressibleDemInterFoam | -2.1% (U within 1e-7 m/s of incompressible) | 0.034 |
 | N = 32, serial vs 3 processes (x slabs: processor + processorCyclic) | max U diff 9.5e-12 m/s (4e-9 relative) | |
@@ -74,7 +74,7 @@ Effect of the surface-temperature settings on the interface speed error (N = 16 
 | liquidDepth, nSmooth | N = 16 | N = 32 |
 |---|---|---|
 | 0, 0 | -10.9% | -4.7% (N64: -2.2%) |
-| 0, 8 (default) | -8.8% | -2.1% |
+| 0, 8 (default) | -8.8% | -2.1% (N64: -0.4%) |
 | 1, 0 | +8.6% | +5.6% |
 | 1, 8 | +4.8% | +5.6% (N64: +3.6%) |
 
@@ -144,7 +144,7 @@ suppress the thermal Marangoni flow.
 
 * The resolved-particle contact-line force and the capillary time step still use
   the reference sigma.
-* Accuracy is first order (liquid-mode sampling).
+* Interface speed converges at first order or better (-8.8, -2.1, -0.4% at N 16, 32, 64).
 * At 5 cells per radius, the surface temperature noise is as large as the physical
   front-to-rear difference. An on/off shell comparison needs about 10+ cells per radius (M3 machine)
   or an axisymmetric, particle-free drop at high resolution with real
