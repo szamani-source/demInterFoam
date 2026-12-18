@@ -683,7 +683,25 @@ void Foam::resolvedCoupling::moveParticles()
                 }
             }
 
-            if (beta > 0)
+            if (beta > 0 && contactDrag_)
+            {
+                // Drag in the DEM sub-steps (contactDrag.H): the parcel
+                // relaxes there towards its drag-limited velocity
+                // Ut = u + F_other/beta (F + beta v = beta u + F_other) at
+                // the rate beta/(m + m_a), together with the contact and
+                // liquid-phase forces; no kick here
+                const scalar me = m + ma;
+                contactDrag::table().set
+                (
+                    labelPair(p.origProc(), p.origId()),
+                    contactDrag::entry
+                    {
+                        beta*p.mass()/me,
+                        (F + beta*p.U())/beta
+                    }
+                );
+            }
+            else if (beta > 0)
             {
                 // Backward Euler in the drag
                 const scalar me = m + ma;
@@ -721,29 +739,10 @@ void Foam::resolvedCoupling::moveParticles()
         hold();
         return;
     }
-    impulse(1.0);
-    // Drag inside the DEM sub-steps (contactDrag): drag coefficient and the
-    // post-kick velocity of each point parcel
+    // contactDrag: impulse() stores the drag coefficient and drag-limited
+    // velocity of each point parcel; the DEM sub-steps apply the drag
     contactDrag::table().clear();
-    if (contactDrag_ && implicitDrag_)
-    {
-        for (auto& p : cloud_)
-        {
-            if (!p.active()) continue;
-            const auto iter =
-                forceIndex_.cfind(key(p.origProc(), p.origId()));
-            if (!iter.good() || iter.val() >= dragCoeff_.size()) continue;
-            const scalar beta = dragCoeff_[iter.val()];
-            if (beta <= 0) continue;
-            // Drag per parcel mass unit: the DEM integrates f/mass with the
-            // single-particle mass (nParticle parcels carry nParticle x)
-            contactDrag::table().set
-            (
-                labelPair(p.origProc(), p.origId()),
-                contactDrag::entry{beta/p.nParticle(), p.U()}
-            );
-        }
-    }
+    impulse(1.0);
     cloud_.evolve();
     contactDrag::table().clear();
     if (crust_)

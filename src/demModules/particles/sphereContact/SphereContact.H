@@ -871,10 +871,24 @@ public:
         possible = returnReduceOr(possible);
         reduce(mMin, minOp<scalar>());
 
+        // Drag in the sub-steps (contactDrag): largest drag rate beta/m
+        scalar rDrag = 0;
+        for (const auto& p : this->owner())
+        {
+            const auto it = contactDrag::table().cfind
+            (
+                labelPair(p.origProc(), p.origId())
+            );
+            if (it.good()) rDrag = max(rDrag, it.val().beta/p.mass());
+        }
+        reduce(rDrag, maxOp<scalar>());
+
         if (!possible)
         {
-            nSub_ = 1;
-            return 1;
+            nSub_ =
+                (rDrag > 0)
+              ? max(1, label(std::ceil(dt*rDrag/dampCo_))) : 1;
+            return nSub_;
         }
 
         // Double-layer repulsion stiffens the contact (liquidForces)
@@ -896,21 +910,9 @@ public:
                 6*constant::mathematical::pi*lf_.muL*R/lf_.lubMin;
             dtS = min(dtS, lf_.dampCo*mMin/max(cMax, VSMALL));
         }
+        if (rDrag > 0)
         {
-            scalar rMax = 0;
-            for (const auto& p : this->owner())
-            {
-                const auto it = contactDrag::table().cfind
-                (
-                    labelPair(p.origProc(), p.origId())
-                );
-                if (it.good()) rMax = max(rMax, it.val().beta/p.mass());
-            }
-            reduce(rMax, maxOp<scalar>());
-            if (rMax > 0)
-            {
-                dtS = min(dtS, dampCo_/rMax);
-            }
+            dtS = min(dtS, dampCo_/rDrag);
         }
         nSub_ = max(1, label(std::ceil(dt/dtS)));
         return nSub_;

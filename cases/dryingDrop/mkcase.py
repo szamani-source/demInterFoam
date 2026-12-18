@@ -18,6 +18,11 @@ Options: liquidSink (sharp), contactAngle (deg, 30), endTime (s, 0.004), overlap
          crust (0: off; 1: constant/crustProperties, coverage criterion,
                 diffusionExponent 1.5, residualEvaporation and
                 conserveLiquidVolumeFluidFraction on)
+  M2 options (milestone M2, all 0 = off):
+         heat (particle temperature, silica cp 730 k 1.4), cdrag (drag inside the DEM
+         sub-steps), lub (lubrication), vdw (van der Waals, Hamaker 0.8e-20 water /
+         6.5e-20 air), dlvo (double layer, Debye 10 nm, 50 mV), bridge (liquid bridges,
+         case sigma, 30 deg, 1% volume), brown (Brownian force); m2=1 switches all on.
 """
 import json, math, os, re, shutil, sys
 import numpy as np
@@ -191,6 +196,31 @@ if opt.get("crust", "0") == "1":
         fe.write("residualEvaporation true;\n")
     with open(os.path.join(out, "constant/resolvedCouplingProperties"), "a") as fr:
         fr.write("conserveLiquidVolumeFluidFraction true;\n")
+
+m2 = opt.get("m2", "0") == "1"
+on = lambda k: opt.get(k, "1" if m2 else "0") == "1"
+if on("heat"):
+    w("constant/particleHeatProperties",
+      "FoamFile { version 2.0; format ascii; class dictionary; object particleHeatProperties; }\n"
+      "cpParticle 730;\nkParticle 1.4;\nT0 -1;\nnusselt ranzMarshall;\nhistory true;\n")
+with open(os.path.join(out, "constant/resolvedCouplingProperties"), "a") as fr:
+    if on("cdrag"):
+        fr.write("contactDrag true;\n")
+    if on("brown"):
+        fr.write("brownianMotion true;\nbrownianTemperature 309.5;\nbrownianSeed %d;\n" % seed)
+lf = ""
+muL = P["muL"]
+if on("lub"):
+    lf += "            lubrication true; muLiquid %g; lubricationMinGap 0.01; lubricationCutoff 0.5;\n" % muL
+if on("vdw"):
+    lf += "            vanDerWaals true; hamakerLiquid 0.8e-20; hamakerGas 6.5e-20; vdwMinGap 4e-10; vdwCutoff 1;\n"
+if on("dlvo"):
+    lf += "            doubleLayer true; debyeLength 1e-8; surfacePotential 0.05; relativePermittivity 78.5;\n"
+if on("bridge"):
+    lf += "            liquidBridge true; sigma %g; bridgeContactAngle %g; bridgeVolume 0.01; bridgeAlphaMin 1e-3;\n" % (sigma, theta)
+if lf:
+    sub("constant/kinematicCloudProperties", r"contactPatches           \(\);",
+        "contactPatches           ();\n        liquidForces\n        {\n            alphaField alpha.water;\n" + lf + "        }")
 
 w("Allrun", """#!/bin/sh
 cd ${0%%/*} || exit 1
