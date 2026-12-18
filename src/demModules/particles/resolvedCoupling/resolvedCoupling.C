@@ -3417,16 +3417,11 @@ Foam::resolvedCoupling::surfaceTensionForce
         }
     }
 
-    // Marangoni (tangential) stress grad_s(sigma) |grad(alpha)|
-    if (stModel_ && stModel_->marangoni())
+    // Removes the net force of a face force field (as the momentum
+    // equation sees it) with a uniform force along the interface band
+    auto removeNet = [&](surfaceScalarField& Fin) -> vector
     {
-        tF.ref() += stModel_->marangoniForce(alpha1, nHatfv, gradAlphaf);
-    }
-
-    alphaPtr_ = &alpha1;
-
-    if (zeroNetForce_)
-    {
+        vector removed(Zero);
         // Net force of a face force field as the momentum equation sees it
         const scalarField& Vc = mesh_.V().field();
         auto netForce = [&](const surfaceScalarField& f) -> vector
@@ -3470,7 +3465,7 @@ Foam::resolvedCoupling::surfaceTensionForce
                 if (nSum[k] > 0.5) freeDir[k] = false;
             }
         }
-        const vector Fnet(netForce(tF()));
+        const vector Fnet(netForce(Fin));
         // M_jk = net_j(G_k): solve M c = Fnet over the free directions
         List<label> dirs;
         for (direction k = 0; k < 3; ++k)
@@ -3488,7 +3483,7 @@ Foam::resolvedCoupling::surfaceTensionForce
                 vector e(Zero);
                 e[dirs[a]] = 1;
                 G.set(a, new surfaceScalarField("Gk", (nf & e)*wf));
-                G[a].oriented() = tF().oriented();
+                G[a].oriented() = Fin.oriented();
                 const vector Na(netForce(G[a]));
                 forAll(dirs, b)
                 {
@@ -3524,13 +3519,39 @@ Foam::resolvedCoupling::surfaceTensionForce
                 for (label cI = i + 1; cI < nd; ++cI) cf[i] -= A(i, cI)*cf[cI];
                 cf[i] = mag(A(i, i)) > VSMALL ? cf[i]/A(i, i) : 0;
             }
-            surfaceScalarField& F = tF.ref();
+            surfaceScalarField& F = Fin;
             forAll(dirs, a)
             {
                 F -= dimensionedScalar(F.dimensions(), cf[a])*G[a];
             }
-            netForceRemoved_ = Fnet;
+            removed = Fnet;
         }
+        return removed;
+    };
+
+    // Marangoni (tangential) stress grad_s(sigma) |grad(alpha)|
+    if (stModel_ && stModel_->marangoni())
+    {
+        surfaceScalarField FM
+        (
+            stModel_->marangoniForce(alpha1, nHatfv, gradAlphaf)
+        );
+        if (stModel_->removeNetForce())
+        {
+            // Net Marangoni force taken out (F-scaled drops: the stress is
+            // scaled to keep the surface flow, but the migration force
+            // would then be ~F times too large relative to drag)
+            const vector Fm(removeNet(FM));
+            Info<< "Marangoni net force removed: " << Fm << " N" << endl;
+        }
+        tF.ref() += FM;
+    }
+
+    alphaPtr_ = &alpha1;
+
+    if (zeroNetForce_)
+    {
+        netForceRemoved_ = removeNet(tF.ref());
     }
 
     if (contactLine_ || zeroCSFInSolid_)

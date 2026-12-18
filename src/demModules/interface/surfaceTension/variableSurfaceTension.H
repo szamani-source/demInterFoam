@@ -102,6 +102,12 @@ Description
         marangoni          true;     // tangential stress (false: sigma(T)
                                      // in the normal force only)
         marangoniForm      cell;     // cell | face, see above
+        marangoniNetForce  keep;     // keep | remove: remove takes the net
+                                     // Marangoni force out (uniform force
+                                     // along the interface band), keeping
+                                     // the surface flow; for F-scaled drops,
+                                     // whose migration force relative to
+                                     // drag is ~F times too large
         marangoniStart     0;        // [s] stress off before this time,
         marangoniRamp      0;        // [s] then raised linearly over this
                                      // time (skips the impulsive start of
@@ -145,6 +151,7 @@ class variableSurfaceTension
     scalar sigmaTScale_;
     bool marangoni_;
     word marangoniForm_;
+    bool removeNetForce_;
     scalar marangoniStart_;
     scalar marangoniRamp_;
     bool variableNormal_;
@@ -201,6 +208,7 @@ public:
 
     //- Local sigma in the normal force (else sigma0)
     bool variableNormal() const { return variableNormal_; }
+    bool removeNetForce() const { return removeNetForce_; }
 
     //- Face Marangoni force (per unit volume, face-normal component)
     tmp<surfaceScalarField> marangoniForce
