@@ -35,7 +35,19 @@ if (evapActive && !solveEnergy && heatEvapProperties.getOrDefault<bool>("latentH
 if ((solveEnergy || evapActive) && coupling.unresolvedEnabled())
 {
     Info<< "Heat transfer/evaporation with point particles: fluid-fraction"
-        << " form, particles thermally passive" << endl;
+        << " form, particles "
+        << (coupling.particleHeatActive()
+            ? "exchange heat (particleHeatProperties)"
+            : "thermally passive") << endl;
+}
+// Particle temperature module (constant/particleHeatProperties) needs the
+// energy equation
+if (coupling.particleHeatActive() && !solveEnergy)
+{
+    FatalErrorInFunction
+        << "constant/particleHeatProperties needs the energy equation"
+        << " (constant/evaporationProperties with solveEnergy true)"
+        << exit(FatalError);
 }
 
 const dimensionedScalar cp1Heat

@@ -24,26 +24,30 @@ if (solveEnergy)
 
         rhoCp = alpha1*rho1*cp1 + alpha2*rho2*cp2;
 
-        const surfaceScalarField rhoCpPhi
+        surfaceScalarField rhoCpPhi
         (
             "rhoCpPhi",
             alphaPhi1*fvc::interpolate(rho1*cp1)
           + alphaPhi2*fvc::interpolate(rho2*cp2)
         );
 
-        const volScalarField::Internal contErrCp
-        (
-            (fvc::ddt(rhoCp) + fvc::div(rhoCpPhi))()
-        );
-
         // Cell conductivity of cut cells: harmonic (series, right for heat
         // flow normal to the interface) or arithmetic (parallel)
-        const volScalarField kappaMix
+        volScalarField kappaMix
         (
             "kappaMix",
             kappaMixing == "harmonic"
           ? 1.0/(alpha1/mixture.thermo1().kappa() + alpha2/mixture.thermo2().kappa())
           : alpha1*mixture.thermo1().kappa() + alpha2*mixture.thermo2().kappa()
+        );
+
+        // Particle temperature module (constant/particleHeatProperties):
+        // resolved particles join the energy equation as a solid phase
+        coupling.addSolidHeat(T, rhoCp, rhoCpPhi, kappaMix, phi);
+
+        const volScalarField::Internal contErrCp
+        (
+            (fvc::ddt(rhoCp) + fvc::div(rhoCpPhi))()
         );
 
         const surfaceScalarField kappaf
@@ -77,6 +81,14 @@ if (solveEnergy)
         fvOptions.constrain(TEqn);
         TEqn.solve();
         fvOptions.correct(T);
+        coupling.correctParticleHeat(T);
+        if (coupling.particleHeatActive())
+        {
+            const scalar Ef = gSum((rhoCp*T)().primitiveField()*mesh.V());
+            const scalar Ep = coupling.particleHeatContent();
+            Info<< "particleHeat: energy fluid+resolved " << Ef
+                << " point particles " << Ep << " total " << Ef + Ep << endl;
+        }
 
         mixture.correctThermo();
         mixture.correct();

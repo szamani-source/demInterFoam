@@ -1,5 +1,7 @@
 particles/resolvedCoupling/resolvedCoupling.C
 particles/resolvedCoupling/unresolvedCoupling.C
+particles/resolvedCoupling/particleHeatCoupling.C
+particles/particleHeat/particleHeat.C
 particles/sphereContact/makeSphereContact.C
 interface/plicRDFperiodic/reconstructedDistanceFunctionPeriodic.C
 interface/plicRDFperiodic/plicRDFperiodic.C

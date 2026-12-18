@@ -1,0 +1,30 @@
+{
+ "hp20": {
+  "max|Tp-T1D|/dT": 0.1014524679917713,
+  "tau": 8.555555555555558e-05,
+  "dt/tau": 0.058441558441558426,
+  "max|Tp-Tbackward Euler|/dT": 0.32410046632818423,
+  "max|Tp-Texact|/dT": 0.3179381617312788,
+  "energy drift rel": 0.0
+ },
+ "hp40": {
+  "max|Tp-T1D|/dT": 0.030815443774565666,
+  "tau": 0.00034222222222222233,
+  "dt/tau": 0.014610389610389607,
+  "max|Tp-Tbackward Euler|/dT": 0.40752531625302707,
+  "max|Tp-Texact|/dT": 0.40618547641115355,
+  "energy drift rel": 0.0
+ },
+ "hp20qs": {
+  "max|Tp-T1D|/dT": 0.4073437563627101,
+  "tau": 8.555555555555558e-05,
+  "dt/tau": 0.058441558441558426,
+  "max|Tp-Tbackward Euler|/dT": 0.001169253095614522,
+  "max|Tp-Texact|/dT": 0.010852342923150217,
+  "energy drift rel": 0.0
+ },
+ "hr40": {
+  "max|Tp-T1D|/dT": 0.08582403996666357,
+  "energy drift rel": 0.0
+ }
+}

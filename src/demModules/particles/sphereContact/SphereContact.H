@@ -47,6 +47,48 @@ Description
     Limitations: one nearest wall contact per particle; rotational cyclics
     are not referred.
 
+    Liquid-phase (short-range) forces, milestone M2: optional sub-dictionary
+    liquidForces in sphereContactCoeffs (absent = off, results unchanged).
+    The medium of a pair is liquid when the mean liquid fraction (alphaField)
+    of the two particle cells is >= 0.5, else gas. Gap h = |x2 - x1| - R1 - R2
+    (h = 0 in contact), Rs = R1 R2/(R1 + R2); walls use Rs = R.
+      - lubrication (liquid): normal squeeze film beyond the isolated-particle
+        drag (Brenner 1961 leading order, cut off smoothly at hCut):
+            F_n = -6 pi mu Rs^2 (1/h - 1/hCut) v_n,   h >= hMin
+        tangential (Kim & Karrila 1991, equal spheres):
+            F_t = -6 pi mu (2 Rs) 4/15 ln(hCut/h) v_t
+        applied as a pairwise damper c/(1 + c dt/m*) (stable for any
+        sub-step); the sub-step is limited so that c dt/m* <= dampingCourant
+        (default 0.1), which keeps the drag-limited approach speed within
+        ~10%: the cloud integrates the sub-step with its starting velocity,
+        so c dt/m* ~ 1 would halve the effective resistance.
+      - vanDerWaals: F = A Rs/(6 h^2) attractive, h >= hMinVdW (Hamaker
+        constant of the medium: hamakerLiquid or hamakerGas); constant at
+        contact (DMT-like adhesion).
+      - doubleLayer (liquid; DLVO with vanDerWaals): constant-potential
+        weak-overlap repulsion for like surfaces (Hogg-Healy-Fuerstenau,
+        Derjaguin approximation):
+            F = 2 pi eps0 epsR kappa Rs psi^2 e^(-kappa h)/(1 + e^(-kappa h))
+      - liquidBridge (gas medium, both particles still wet, liquid fraction
+        > bridgeAlphaMin): pendular bridge (Rabinovich et al. 2005, sphere
+        radius 2 Rs), volume Vb = bridgeVolume x the smaller particle volume,
+        rupture at h = (1 + theta/2) Vb^1/3 (Lian et al. 1993):
+            F = 2 pi (2 Rs) sigma cos(theta)/(1 + h/(2 d)),
+            d = h/2 (sqrt(1 + 2 Vb/(pi 2 Rs h^2)) - 1)
+    Example:
+        liquidForces
+        {
+            alphaField      alpha.water;
+            lubrication     true;  muLiquid 1e-3;  lubricationMinGap 0.01;
+            lubricationCutoff 0.5;           // hMin, hCut in units of Rs
+            vanDerWaals     true;  hamakerLiquid 0.8e-20; hamakerGas 6.5e-20;
+            vdwMinGap 4e-10;  vdwCutoff 1;   // hMinVdW [m], cutoff [Rs]
+            doubleLayer     true;  debyeLength 1e-8; surfacePotential 0.05;
+            relativePermittivity 78.5;  doubleLayerCutoff 6;  // Debye lengths
+            liquidBridge    true;  sigma 0.072; bridgeContactAngle 30;
+            bridgeVolume 0.01;  bridgeAlphaMin 1e-3;
+        }
+
 \*---------------------------------------------------------------------------*/
 
 #ifndef SphereContact_H
@@ -66,6 +108,10 @@ Description
 #include "globalIndex.H"
 #include "cyclicPolyPatch.H"
 #include "periodicImages.H"
+#include "volFields.H"
+#include "unitConversion.H"
+#include "constants.H"
+#include "contactDrag.H"
 
 namespace Foam
 {
@@ -109,7 +155,32 @@ class SphereContact
             label proc;     // origProc of the real parcel
             label id;       // origId of the real parcel
             bool fixed;     // inactive parcel (locked in a crust)
+            scalar a;       // liquid fraction at the parcel (liquidForces)
         };
+
+        //- Liquid-phase short-range forces (liquidForces sub-dictionary)
+        struct LiquidForces
+        {
+            bool active = false;
+            word alphaName = "alpha.water";
+            bool lub = false;
+            scalar muL = 1e-3, lubMin = 0.01, lubCut = 0.5, dampCo = 0.1;
+            bool vdw = false;
+            scalar AL = 0, AG = 0, vdwMin = 4e-10, vdwCut = 1;
+            bool edl = false;
+            scalar debye = 1e-8, psi = 0, epsR = 78.5, edlCut = 6;
+            bool bridge = false;
+            scalar sigma = 0.072, cosTh = 1, theta = 0, Vfrac = 0.01,
+                bridgeAlphaMin = 1e-3;
+        };
+        LiquidForces lf_;
+
+        //- Sub-cycles of the current step (for the implicit lubrication)
+        mutable label nSub_;
+        bool debugLF_ = false;
+
+        //- Largest beta dt_s/m of the drag in the sub-steps (contactDrag)
+        scalar dampCo_;
 
     // Private Member Functions
 
@@ -225,11 +296,12 @@ class SphereContact
                 mine.append(p.d()); mine.append(p.mass());
                 mine.append(scalar(p.origProc())); mine.append(scalar(p.origId()));
                 mine.append(p.active() ? 0 : 1);
+                mine.append(alphaAt(p));
             }
             List<scalarList> all(Pstream::nProcs());
             all[Pstream::myProcNo()] = mine;
             Pstream::allGatherList(all);
-            const label nS = 14;
+            const label nS = 15;
             forAll(all, proci)
             {
                 const scalarList& l = all[proci];
@@ -244,6 +316,7 @@ class SphereContact
                     g.proc = label(std::lround(l[j+11]));
                     g.id = label(std::lround(l[j+12]));
                     g.fixed = (l[j+13] > 0.5);
+                    g.a = l[j+14];
                     if (proci != Pstream::myProcNo())
                     {
                         out.push_back(g);
@@ -400,6 +473,201 @@ class SphereContact
             return etaFactor_*2.0*Foam::sqrt(mEff*kn_);
         }
 
+        //- Liquid fraction at a parcel (its cell; 1 without liquidForces)
+        template<class PType>
+        scalar alphaAt(const PType& p) const
+        {
+            if (!lf_.active) return 1;
+            const polyMesh& mesh = this->owner().mesh();
+            if (!mesh.foundObject<volScalarField>(lf_.alphaName)) return 1;
+            const volScalarField& a =
+                mesh.lookupObject<volScalarField>(lf_.alphaName);
+            const label c = p.cell();
+            return (c >= 0 && c < a.size()) ? a[c] : 1;
+        }
+
+        //- Largest interaction range of the liquid forces beyond contact,
+        //  for particles of radius up to Rmax
+        scalar liquidRange(const scalar Rmax) const
+        {
+            if (!lf_.active) return 0;
+            scalar r = 0;
+            const scalar Rs = 0.5*Rmax;     // R* of two equal spheres
+            if (lf_.lub) r = max(r, lf_.lubCut*Rs);
+            if (lf_.vdw) r = max(r, lf_.vdwCut*Rs);
+            if (lf_.edl) r = max(r, lf_.edlCut*lf_.debye);
+            if (lf_.bridge)
+            {
+                const scalar Vb =
+                    lf_.Vfrac*constant::mathematical::pi/6*pow3(2*Rmax);
+                r = max(r, (1 + 0.5*lf_.theta)*Foam::cbrt(Vb));
+            }
+            return r;
+        }
+
+        //- Short-range liquid-phase force on body 1 (and torques on 1, 2)
+        //  for a pair at gap h >= 0 (0 in contact); see the class notes
+        void liquidForce
+        (
+            const vector& n,        // unit normal from 1 to 2
+            const scalar h0,
+            const scalar R1,
+            const scalar R2,        // GREAT for a wall
+            const vector& U1,
+            const vector& U2,
+            const vector& w1,
+            const vector& w2,
+            const scalar mEff,
+            const scalar a1,
+            const scalar a2,
+            vector& F1,
+            vector& T1,
+            vector& T2
+        ) const
+        {
+            F1 = Zero; T1 = Zero; T2 = Zero;
+            const scalar pi = constant::mathematical::pi;
+            const scalar Rs = (R2 >= GREAT) ? R1 : R1*R2/(R1 + R2);
+            const scalar h = max(h0, scalar(0));
+            const bool liquid = (0.5*(a1 + a2) >= 0.5);
+            scalar Fn = 0;      // along n (positive: attraction of 1 to 2)
+
+            if (liquid && lf_.lub)
+            {
+                const scalar hCut = lf_.lubCut*Rs;
+                if (h < hCut)
+                {
+                    const scalar hl = max(h, lf_.lubMin*Rs);
+                    const vector vRel
+                    (
+                        (U1 + (w1 ^ (R1*n)))
+                      - (U2 + (w2 ^ (-min(R2, GREAT)*n)))
+                    );
+                    const scalar vn = (vRel & n);   // > 0: approaching
+                    const vector vt(vRel - vn*n);
+                    // Inside the cloud evolution the time step is already
+                    // the collision sub-step
+                    const scalar dtS =
+                        this->owner().db().time().deltaTValue();
+                    const scalar cn =
+                        6*pi*lf_.muL*sqr(Rs)*(1.0/hl - 1.0/hCut);
+                    const scalar ct =
+                        6*pi*lf_.muL*(2*Rs)*4.0/15.0
+                       *Foam::log(hCut/hl);
+                    const scalar cnI = cn/(1 + cn*dtS/mEff);
+                    const scalar ctI = ct/(1 + ct*dtS/mEff);
+                    Fn -= cnI*vn;
+                    const vector Ft(-ctI*vt);
+                    F1 += Ft;
+                    // Wall: lever arm R1 only
+                    T1 += ((R1*n) ^ Ft);
+                    if (R2 < GREAT) T2 += ((-R2*n) ^ (-Ft));
+                }
+            }
+            if (lf_.vdw)
+            {
+                const scalar A = liquid ? lf_.AL : lf_.AG;
+                if (h < lf_.vdwCut*Rs)
+                {
+                    const scalar hv = max(h, lf_.vdwMin);
+                    Fn += A*Rs/(6*sqr(hv));
+                }
+            }
+            if (liquid && lf_.edl && lf_.debye > 0)
+            {
+                if (h < lf_.edlCut*lf_.debye)
+                {
+                    const scalar kap = 1.0/lf_.debye;
+                    const scalar e = Foam::exp(-kap*h);
+                    Fn -=
+                        2*pi*constant::electromagnetic::epsilon0.value()
+                       *lf_.epsR*kap*Rs*sqr(lf_.psi)*e/(1 + e);
+                }
+            }
+            if
+            (
+                !liquid && lf_.bridge
+             && min(a1, a2) > lf_.bridgeAlphaMin
+            )
+            {
+                const scalar Rb = 2*Rs;
+                const scalar Rmin = (R2 >= GREAT) ? R1 : min(R1, R2);
+                const scalar Vb = lf_.Vfrac*4.0/3.0*pi*pow3(Rmin);
+                const scalar hRup = (1 + 0.5*lf_.theta)*Foam::cbrt(Vb);
+                if (h < hRup)
+                {
+                    scalar Fb = 2*pi*Rb*lf_.sigma*lf_.cosTh;
+                    if (h > VSMALL)
+                    {
+                        const scalar d =
+                            0.5*h
+                           *(Foam::sqrt(1 + 2*Vb/(pi*Rb*sqr(h))) - 1);
+                        Fb /= (1 + h/(2*max(d, VSMALL)));
+                    }
+                    Fn += Fb;
+                }
+            }
+            F1 += Fn*n;
+        }
+
+        void readLiquidForces()
+        {
+            if (!this->coeffDict().found("liquidForces")) return;
+            const dictionary& d = this->coeffDict().subDict("liquidForces");
+            lf_.active = d.getOrDefault<bool>("active", true);
+            lf_.alphaName = d.getOrDefault<word>("alphaField", "alpha.water");
+            debugLF_ = d.getOrDefault<bool>("debug", false);
+            lf_.lub = d.getOrDefault<bool>("lubrication", false);
+            if (lf_.lub)
+            {
+                lf_.muL = d.get<scalar>("muLiquid");
+                lf_.lubMin = d.getOrDefault<scalar>("lubricationMinGap", 0.01);
+                lf_.lubCut = d.getOrDefault<scalar>("lubricationCutoff", 0.5);
+                lf_.dampCo = d.getOrDefault<scalar>("dampingCourant", 0.1);
+            }
+            lf_.vdw = d.getOrDefault<bool>("vanDerWaals", false);
+            if (lf_.vdw)
+            {
+                lf_.AL = d.get<scalar>("hamakerLiquid");
+                lf_.AG = d.getOrDefault<scalar>("hamakerGas", lf_.AL);
+                lf_.vdwMin = d.getOrDefault<scalar>("vdwMinGap", 4e-10);
+                lf_.vdwCut = d.getOrDefault<scalar>("vdwCutoff", 1);
+            }
+            lf_.edl = d.getOrDefault<bool>("doubleLayer", false);
+            if (lf_.edl)
+            {
+                lf_.debye = d.get<scalar>("debyeLength");
+                lf_.psi = d.get<scalar>("surfacePotential");
+                lf_.epsR = d.getOrDefault<scalar>("relativePermittivity", 78.5);
+                lf_.edlCut = d.getOrDefault<scalar>("doubleLayerCutoff", 6);
+            }
+            lf_.bridge = d.getOrDefault<bool>("liquidBridge", false);
+            if (lf_.bridge)
+            {
+                lf_.sigma = d.get<scalar>("sigma");
+                lf_.theta =
+                    degToRad(d.getOrDefault<scalar>("bridgeContactAngle", 0));
+                lf_.cosTh = Foam::cos(lf_.theta);
+                lf_.Vfrac = d.getOrDefault<scalar>("bridgeVolume", 0.01);
+                lf_.bridgeAlphaMin =
+                    d.getOrDefault<scalar>("bridgeAlphaMin", 1e-3);
+            }
+            Info<< "sphereContact: liquidForces lubrication " << lf_.lub
+                << " vanDerWaals " << lf_.vdw << " doubleLayer " << lf_.edl
+                << " liquidBridge " << lf_.bridge << endl;
+        }
+
+        //- Stiffness of the double-layer repulsion at contact (sub-steps)
+        scalar liquidStiffness(const scalar Rmax) const
+        {
+            if (!lf_.active || !lf_.edl || lf_.debye <= 0) return 0;
+            const scalar kap = 1.0/lf_.debye;
+            return
+                2*constant::mathematical::pi
+               *constant::electromagnetic::epsilon0.value()*lf_.epsR
+               *sqr(kap)*0.5*Rmax*sqr(lf_.psi)*0.25;
+        }
+
         //- Contact force on body 1 (and torques on 1 and 2)
         void contact
         (
@@ -466,10 +734,19 @@ public:
                 "particleContacts", true
             )
         ),
-        periodic_(owner.mesh())
+        periodic_(owner.mesh()),
+        nSub_(1),
+        dampCo_
+        (
+            this->coeffDict().template getOrDefault<scalar>
+            (
+                "dragDampingCourant", 0.1
+            )
+        )
     {
         const scalar le = Foam::log(max(e_, scalar(1e-6)));
         etaFactor_ = -le/Foam::sqrt(sqr(constant::mathematical::pi) + sqr(le));
+        readLiquidForces();
         buildTree();
     }
 
@@ -482,7 +759,10 @@ public:
         nSteps_(cm.nSteps_),
         etaFactor_(cm.etaFactor_),
         particleContacts_(cm.particleContacts_),
-        periodic_(cm.owner().mesh())
+        periodic_(cm.owner().mesh()),
+        lf_(cm.lf_),
+        nSub_(cm.nSub_),
+        dampCo_(cm.dampCo_)
     {
         buildTree();
     }
@@ -520,20 +800,25 @@ public:
             mMin = min(mMin, p.mass());
         }
 
-        // Proximity check (travel within the step + 10% radius margin)
+        // Proximity check (travel within the step + 10% radius margin,
+        // plus the range of the liquid forces when they are on)
         scalar uMax = 0;
+        scalar dMaxAll = 0;
         std::vector<const typename CloudType::parcelType*> ps;
         for (const auto& p : this->owner())
         {
             ps.push_back(&p);
             uMax = max(uMax, mag(p.U()));
+            dMaxAll = max(dMaxAll, p.d());
         }
+        reduce(dMaxAll, maxOp<scalar>());
+        const scalar lr = liquidRange(0.5*dMaxAll);
         for (const auto* p1 : ps)
         {
             if (possible) break;
             if (!p1->active()) continue;
             const scalar R1 = 0.5*p1->d();
-            const scalar reach1 = mag(p1->U())*dt + 0.1*R1;
+            const scalar reach1 = mag(p1->U())*dt + 0.1*R1 + lr;
             if (nearestWall(p1->position(), sqr(R1 + reach1)).hit())
             {
                 possible = true;
@@ -545,12 +830,12 @@ public:
             for (const auto* p : ps) dMax = max(dMax, p->d());
             forNearPairs
             (
-                ps, 2*uMax*dt + 0.1*dMax,
+                ps, 2*uMax*dt + 0.1*dMax + lr,
                 [&](const auto& p1, const auto& p2)
                 {
                     if (!p1.active() && !p2.active()) return;
                     const scalar reach =
-                        (mag(p1.U()) + mag(p2.U()))*dt + 0.1*0.5*p1.d();
+                        (mag(p1.U()) + mag(p2.U()))*dt + 0.1*0.5*p1.d() + lr;
                     if
                     (
                         mag(p1.position() - p2.position())
@@ -570,7 +855,7 @@ public:
             for (const auto* p : ps) dMax = max(dMax, p->d());
             reduce(dMax, maxOp<scalar>());
             reduce(uMax, maxOp<scalar>());
-            const scalar extra = 2*uMax*dt + 0.1*dMax;
+            const scalar extra = 2*uMax*dt + 0.1*dMax + lr;
             const std::vector<Ghost> gs = gatherGhosts(dMax + extra);
             std::vector<const typename CloudType::parcelType*> cps(ps);
             forGhostPairs
@@ -586,14 +871,51 @@ public:
         possible = returnReduceOr(possible);
         reduce(mMin, minOp<scalar>());
 
+        // Drag in the sub-steps (contactDrag): largest drag rate beta/m
+        scalar rDrag = 0;
+        for (const auto& p : this->owner())
+        {
+            const auto it = contactDrag::table().cfind
+            (
+                labelPair(p.origProc(), p.origId())
+            );
+            if (it.good()) rDrag = max(rDrag, it.val().beta/p.mass());
+        }
+        reduce(rDrag, maxOp<scalar>());
+
         if (!possible)
         {
-            return 1;
+            nSub_ =
+                (rDrag > 0)
+              ? max(1, label(std::ceil(dt*rDrag/dampCo_))) : 1;
+            return nSub_;
         }
 
+        // Double-layer repulsion stiffens the contact (liquidForces)
+        const scalar kEff = kn_ + liquidStiffness(0.5*dMaxAll);
         const scalar tc =
-            constant::mathematical::pi*Foam::sqrt(0.5*mMin/kn_);
-        return max(1, label(std::ceil(dt/(tc/nSteps_))));
+            constant::mathematical::pi*Foam::sqrt(0.5*mMin/kEff);
+        scalar dtS = tc/nSteps_;
+
+        // Velocity-dependent forces (lubrication, drag in the sub-steps)
+        // are integrated with the velocity of the sub-step start; their
+        // damping rate c dt/m must stay small (dampingCourant, default 0.1)
+        // or the drag-limited speed comes out (1 + c dt/m) times too fast
+        if (lf_.active && lf_.lub)
+        {
+            // Largest squeeze-film rate c/m*: 6 pi mu R/(lubMin m), the
+            // same for a particle pair (R* = R/2, m* = m/2) and a wall
+            const scalar R = 0.5*dMaxAll;
+            const scalar cMax =
+                6*constant::mathematical::pi*lf_.muL*R/lf_.lubMin;
+            dtS = min(dtS, lf_.dampCo*mMin/max(cMax, VSMALL));
+        }
+        if (rDrag > 0)
+        {
+            dtS = min(dtS, dampCo_/rDrag);
+        }
+        nSub_ = max(1, label(std::ceil(dt/dtS)));
+        return nSub_;
     }
 
     virtual void collide()
@@ -609,10 +931,23 @@ public:
         // Particle-particle (bin grid)
         std::vector<typename CloudType::parcelType*> ps;
         for (auto& p : cloud) ps.push_back(&p);
+
+        // Liquid-phase forces: range beyond contact and the liquid fraction
+        // at each parcel
+        scalar dMaxL = 0;
+        for (const auto* p : ps) dMaxL = max(dMaxL, p->d());
+        reduce(dMaxL, maxOp<scalar>());
+        const scalar lr = liquidRange(0.5*dMaxL);
+        std::unordered_map<const void*, scalar> aP;
+        if (lf_.active)
+        {
+            for (const auto* p : ps) aP[p] = alphaAt(*p);
+        }
+
         if (particleContacts_)
         forNearPairs
         (
-            ps, 0,
+            ps, lr,
             [&](auto& p1, auto& p2)
             {
                 const scalar R1 = 0.5*p1.d();
@@ -620,7 +955,11 @@ public:
                 const vector dx(p2.position() - p1.position());
                 const scalar dist = mag(dx);
                 const scalar overlap = R1 + R2 - dist;
-                if (overlap <= 0 || dist < VSMALL)
+                if (overlap <= -lr || overlap <= 0 && !lf_.active)
+                {
+                    return;
+                }
+                if (dist < VSMALL)
                 {
                     return;
                 }
@@ -631,12 +970,32 @@ public:
                 const scalar m1 = p1.mass(), m2 = p2.mass();
                 const scalar mEff =
                     fix1 ? m2 : (fix2 ? m1 : m1*m2/(m1 + m2));
-                vector F1, T1, T2;
-                contact
-                (
-                    n, overlap, R1, R2, p1.U(), p2.U(),
-                    p1.omega(), p2.omega(), mEff, F1, T1, T2
-                );
+                vector F1(Zero), T1(Zero), T2(Zero);
+                if (overlap > 0)
+                {
+                    contact
+                    (
+                        n, overlap, R1, R2, p1.U(), p2.U(),
+                        p1.omega(), p2.omega(), mEff, F1, T1, T2
+                    );
+                }
+                if (lf_.active)
+                {
+                    vector FL, TL1, TL2;
+                    liquidForce
+                    (
+                        n, -overlap, R1, R2, p1.U(), p2.U(),
+                        p1.omega(), p2.omega(), mEff,
+                        aP[&p1], aP[&p2], FL, TL1, TL2
+                    );
+                    if (debugLF_)
+                    {
+                        Pout<< "LFdbg h " << -overlap << " vn "
+                            << ((p1.U() - p2.U()) & n) << " FLn " << (FL & n)
+                            << " Fcn " << (F1 & n) << " nSub " << nSub_ << nl;
+                    }
+                    F1 += FL; T1 += TL1; T2 += TL2;
+                }
                 p1.f() += F1;
                 p2.f() -= F1;
                 p1.torque() += T1;
@@ -650,10 +1009,10 @@ public:
             scalar dMax = 0;
             for (const auto* p : ps) dMax = max(dMax, p->d());
             reduce(dMax, maxOp<scalar>());
-            const std::vector<Ghost> gs = gatherGhosts(dMax);
+            const std::vector<Ghost> gs = gatherGhosts(dMax + lr);
             forGhostPairs
             (
-                ps, gs, 0,
+                ps, gs, lr,
                 [&](auto& p1, const Ghost& g)
                 {
                     const scalar R1 = 0.5*p1.d();
@@ -661,7 +1020,11 @@ public:
                     const vector dx(g.x - p1.position());
                     const scalar dist = mag(dx);
                     const scalar overlap = R1 + R2 - dist;
-                    if (overlap <= 0 || dist < VSMALL)
+                    if (overlap <= -lr || overlap <= 0 && !lf_.active)
+                    {
+                        return;
+                    }
+                    if (dist < VSMALL)
                     {
                         return;
                     }
@@ -670,12 +1033,26 @@ public:
                     const scalar m1 = p1.mass(), m2 = g.m;
                     const scalar mEff =
                         !p1.active() ? m2 : (g.fixed ? m1 : m1*m2/(m1 + m2));
-                    vector F1, T1, T2;
-                    contact
-                    (
-                        n, overlap, R1, R2, p1.U(), g.U,
-                        p1.omega(), g.w, mEff, F1, T1, T2
-                    );
+                    vector F1(Zero), T1(Zero), T2(Zero);
+                    if (overlap > 0)
+                    {
+                        contact
+                        (
+                            n, overlap, R1, R2, p1.U(), g.U,
+                            p1.omega(), g.w, mEff, F1, T1, T2
+                        );
+                    }
+                    if (lf_.active)
+                    {
+                        vector FL, TL1, TL2;
+                        liquidForce
+                        (
+                            n, -overlap, R1, R2, p1.U(), g.U,
+                            p1.omega(), g.w, mEff,
+                            aP[&p1], g.a, FL, TL1, TL2
+                        );
+                        F1 += FL; T1 += TL1;
+                    }
                     p1.f() += F1;
                     p1.torque() += T1;
                 }
@@ -687,28 +1064,65 @@ public:
             for (auto& p : cloud)
             {
                 const scalar R = 0.5*p.d();
-                const pointIndexHit hit = nearestWall(p.position(), sqr(R));
+                // Liquid forces with walls: particle-wall range uses R* = R
+                const scalar lrW = lf_.active ? liquidRange(2*R) : 0;
+                const pointIndexHit hit =
+                    nearestWall(p.position(), sqr(R + lrW));
                 if (!hit.hit())
                 {
                     continue;
                 }
                 const vector dx(hit.point() - p.position());
                 const scalar dist = mag(dx);
-                if (dist < VSMALL || dist >= R)
+                if (dist < VSMALL || dist >= R + lrW)
                 {
                     continue;
                 }
                 const vector n(dx/dist);
-                vector F1, T1, T2;
-                contact
-                (
-                    n, R - dist, R, GREAT, p.U(), Zero,
-                    p.omega(), Zero, p.mass(), F1, T1, T2
-                );
-                // Wall lever arm is R (contact point on the sphere surface)
-                T1 = ((R*n) ^ (F1 - (F1 & n)*n));
+                vector F1(Zero), T1(Zero), T2(Zero);
+                if (dist < R)
+                {
+                    contact
+                    (
+                        n, R - dist, R, GREAT, p.U(), Zero,
+                        p.omega(), Zero, p.mass(), F1, T1, T2
+                    );
+                    // Wall lever arm is R (contact point on the sphere
+                    // surface)
+                    T1 = ((R*n) ^ (F1 - (F1 & n)*n));
+                }
+                if (lf_.active)
+                {
+                    const scalar a = aP[&p];
+                    vector FL, TL1, TL2;
+                    liquidForce
+                    (
+                        n, dist - R, R, GREAT, p.U(), Zero,
+                        p.omega(), Zero, p.mass(), a, a, FL, TL1, TL2
+                    );
+                    F1 += FL;
+                    T1 += TL1;
+                }
                 p.f() += F1;
                 p.torque() += T1;
+            }
+        }
+
+        // Drag inside the sub-steps (contactDrag, see contactDrag.H)
+        if (contactDrag::table().size())
+        {
+            // Sub-step (the cloud sets deltaT to it during the collisions)
+            const scalar dtS = this->owner().db().time().deltaTValue();
+            for (auto& p : cloud)
+            {
+                const auto it = contactDrag::table().cfind
+                (
+                    labelPair(p.origProc(), p.origId())
+                );
+                if (!it.good()) continue;
+                const scalar b = it.val().beta;
+                const scalar bI = b/(1 + b*dtS/p.mass());
+                p.f() -= bI*(p.U() - it.val().U);
             }
         }
 

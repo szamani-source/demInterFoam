@@ -38,6 +38,8 @@ Description
 #include "basicKinematicCollidingCloud.H"
 #include "periodicImages.H"
 #include "particleCrust.H"
+#include "particleHeat.H"
+#include "OFstream.H"
 #include "indexedOctree.H"
 #include "treeDataPoint.H"
 
@@ -324,6 +326,24 @@ private:
         //- Stokes drag below the Re floor (default on; Sia 2026-12-17)
         bool stokesDragFloor_;
 
+        //- Drag inside the DEM sub-steps (contactDrag, default off)
+        bool contactDrag_;
+
+        //- Brownian force on point particles (brownianMotion, default
+        //  off); temperature from the particle heat module if on, else
+        //  brownianTemperature
+        bool brownian_;
+        scalar brownianT_;
+        label brownianSeed_;
+
+        //- Brownian force on particle k (index of the stored forces)
+        vector brownianForce
+        (
+            const label k,
+            const label procId,
+            const label id
+        ) const;
+
         //- Kernel weights times the fraction of the particle's own phase
         //  (alpha in the liquid, 1 - alpha in the gas), renormalised: a
         //  kernel wider than the distance to the free surface would
@@ -519,6 +539,34 @@ private:
         //- Lock jammed shell particles and write the crust state
         void updateCrust();
 
+        //- Particle temperature module (constant/particleHeatProperties;
+        //  absent = off), see particleHeatCoupling.C
+        autoPtr<particleHeat> heat_;
+
+        //- Point-particle conductance hA (W/K) and heat capacity m cp
+        //  (J/K) of the current step
+        scalarList heatHA_;
+        scalarList heatC_;
+        //- Explicit (history) part of the point-particle heat flow (W)
+        scalarList heatQx_;
+
+        //- Particle temperature log (master)
+        autoPtr<OFstream> heatLog_;
+
+        //- Kernel-weighted average of a cell field at each particle
+        //  (reduced over processors)
+        scalarList kernelAverage(const volScalarField& f) const;
+
+        //- Fluid temperature seen by each point particle for the heat
+        //  exchange (particleHeat stencil). depCell[k]: >= 0 deposit into
+        //  this local cell, -1 cell stencil but owned by another processor,
+        //  -2 kernel stencil (reduced over processors)
+        scalarList heatFluidT
+        (
+            const volScalarField& T,
+            labelList& depCell
+        ) const;
+
         //- Diffusion smoothing of deposited fields
         scalar smoothingBandwidth() const;
         void smoothScalar(scalarField& f) const;
@@ -641,6 +689,45 @@ public:
         {
             return crust_.get();
         }
+
+        // Particle temperature (particleHeatCoupling.C)
+
+            //- Particle heat module active
+            bool particleHeatActive() const
+            {
+                return heat_.valid();
+            }
+
+            //- Resolved particles as a solid phase in the energy equation:
+            //  rhoCp, kappa and the heat-capacity flux mixed with lambda;
+            //  sets T in newly seen resolved particles to T0 (if given)
+            void addSolidHeat
+            (
+                volScalarField& T,
+                volScalarField& rhoCp,
+                surfaceScalarField& rhoCpPhi,
+                volScalarField& kappaMix,
+                const surfaceScalarField& phi
+            );
+
+            //- Implicit point-particle heat exchange (source Su - K T on
+            //  the right-hand side of the energy equation)
+            tmp<fvScalarMatrix> particleHeatSource
+            (
+                volScalarField& T,
+                const volScalarField& kappa,
+                const volScalarField& cp,
+                const volScalarField& mu
+            );
+
+            //- Update the particle temperatures after the energy solve
+            void correctParticleHeat(const volScalarField& T);
+
+            //- Heat content sum m cp Tp of the point particles [J]
+            scalar particleHeatContent() const;
+
+            //- Temperature of particle k (-1 if unknown / module off)
+            scalar particleTemperature(const label k) const;
 
         //- Unresolved coupling enabled
         bool unresolvedEnabled() const
