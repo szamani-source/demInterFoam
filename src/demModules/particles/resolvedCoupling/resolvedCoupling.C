@@ -417,6 +417,16 @@ Foam::resolvedCoupling::resolvedCoupling
         Info<< "resolvedCoupling: implicit added mass (unresolved)" << endl;
     }
     implicitDrag_ = dict_.getOrDefault<bool>("implicitDrag", false);
+    // Brownian motion of point particles (milestone M2, default off)
+    brownian_ = dict_.getOrDefault<bool>("brownianMotion", false);
+    brownianT_ = dict_.getOrDefault<scalar>("brownianTemperature", 293.15);
+    brownianSeed_ = dict_.getOrDefault<label>("brownianSeed", 1);
+    if (brownian_)
+    {
+        Info<< "resolvedCoupling: Brownian force on point particles,"
+            << " F = sqrt(2 kB T beta/dt) xi (T from particleHeat if on,"
+            << " else " << brownianT_ << " K)" << endl;
+    }
     stokesDragFloor_ = dict_.getOrDefault<bool>("stokesDragFloor", true);
     kernelPhaseWeighting_ =
         dict_.getOrDefault<bool>("kernelPhaseWeighting", false);
@@ -474,6 +484,10 @@ Foam::resolvedCoupling::resolvedCoupling
         }
         crust_.reset(new particleCrust(mesh_));
     }
+
+    // Particle temperature module (milestone M2):
+    // constant/particleHeatProperties
+    heat_ = particleHeat::New(mesh_);
 }
 
 
@@ -558,6 +572,67 @@ void Foam::resolvedCoupling::gatherParticles()
 
 // * * * * * * * * * * * * * * * Member Functions  * * * * * * * * * * * * * //
 
+Foam::vector Foam::resolvedCoupling::brownianForce
+(
+    const label k,
+    const label procId,
+    const label id
+) const
+{
+    // Fluctuating force of the Langevin equation for a point particle with
+    // drag coefficient beta (fluctuation-dissipation): impulse over dt with
+    // variance 2 kB T beta dt per component, F = sqrt(2 kB T beta/dt) xi.
+    // The normal deviates xi come from a counter-based generator keyed on
+    // (seed, origProc, origId, time index), so the force does not depend on
+    // the decomposition or the parcel order.
+    if (k < 0 || k >= beta_k_.size() || k >= particles_.size())
+    {
+        return Zero;
+    }
+    const scalar wP = 1 - (k < wResolved_.size() ? wResolved_[k] : 1.0);
+    if (wP <= 0)
+    {
+        return Zero;
+    }
+    const scalar beta = wP*beta_k_[k];
+    if (beta <= 0)
+    {
+        return Zero;
+    }
+    scalar Tk = particleTemperature(k);
+    if (Tk <= 0) Tk = brownianT_;
+    const scalar kB = 1.380649e-23;
+    const scalar dt = mesh_.time().deltaTValue();
+    const scalar amp = Foam::sqrt(2*kB*Tk*beta/dt);
+
+    auto mix = [](uint64_t z)
+    {
+        z += 0x9e3779b97f4a7c15ULL;
+        z = (z ^ (z >> 30))*0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27))*0x94d049bb133111ebULL;
+        return z ^ (z >> 31);
+    };
+    uint64_t h = mix(uint64_t(brownianSeed_));
+    h = mix(h ^ uint64_t(procId));
+    h = mix(h ^ uint64_t(id));
+    h = mix(h ^ uint64_t(mesh_.time().timeIndex()));
+    auto uniform = [&]()
+    {
+        h = mix(h);
+        return (scalar((h >> 11) + 1))/scalar(9007199254740993.0);
+    };
+    vector xi;
+    for (direction c = 0; c < 3; ++c)
+    {
+        const scalar u1 = uniform(), u2 = uniform();
+        xi[c] =
+            Foam::sqrt(-2*Foam::log(u1))
+           *Foam::cos(constant::mathematical::twoPi*u2);
+    }
+    return amp*xi;
+}
+
+
 void Foam::resolvedCoupling::moveParticles()
 {
     const scalar dt = mesh_.time().deltaTValue();
@@ -585,6 +660,10 @@ void Foam::resolvedCoupling::moveParticles()
             {
                 F += force_[iter.val()];
                 T += torque_[iter.val()];
+                if (brownian_)
+                {
+                    F += brownianForce(iter.val(), p.origProc(), p.origId());
+                }
                 if (implicitAddedMass_ && iter.val() < addedMass_.size())
                 {
                     ma = addedMass_[iter.val()];

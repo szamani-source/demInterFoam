@@ -1,6 +1,7 @@
 EXE_INC = \
     -Iparticles/resolvedCoupling \
     -Iparticles/sphereContact \
+    -Iparticles/particleHeat \
     -Iboundaries/periodic \
     -Iboundaries \
     -Iinterface/plicRDFperiodic \

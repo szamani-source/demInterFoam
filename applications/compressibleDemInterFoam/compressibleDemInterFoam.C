@@ -146,6 +146,12 @@ int main(int argc, char *argv[])
                 << " unresolved (point) particles: set solveEnergy false and"
                 << " evaporation false" << exit(FatalError);
         }
+        if (coupling.particleHeatActive() && !solveEnergy)
+        {
+            FatalErrorInFunction
+                << "constant/particleHeatProperties needs solveEnergy true"
+                << exit(FatalError);
+        }
         coupling.extrapolateAlpha(alpha1);
         if (coupling.nParticles())
         {

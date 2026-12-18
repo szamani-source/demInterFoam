@@ -24,16 +24,19 @@ if (solveEnergy)
         rhoCp *= coupling.alphac();
         rhoCpPhi *= alphacf;
     }
-    const volScalarField::Internal contErrCp
-    (
-        (fvc::ddt(rhoCp) + fvc::div(rhoCpPhi))()
-    );
-    const volScalarField kappaMix
+    volScalarField kappaMix
     (
         "kappaMix",
         kappaMixing == "harmonic"
       ? 1.0/(alpha1/k1Heat + alpha2/k2Heat)
       : alpha1*k1Heat + alpha2*k2Heat
+    );
+    // Particle temperature module (constant/particleHeatProperties):
+    // resolved particles join the energy equation as a solid phase
+    coupling.addSolidHeat(T, rhoCp, rhoCpPhi, kappaMix, phi);
+    const volScalarField::Internal contErrCp
+    (
+        (fvc::ddt(rhoCp) + fvc::div(rhoCpPhi))()
     );
     surfaceScalarField kappaf
     (
@@ -61,8 +64,26 @@ if (solveEnergy)
         TEqn += pc.QL;
         TEqn -= cp2Heat*pc.TsPsiG - fvm::Sp(cp2Heat*pc.psiG(), T);
     }
+    if (coupling.particleHeatActive())
+    {
+        // Point particles: implicit two-way exchange (energy conserving)
+        const volScalarField cpMix
+        (
+            "cpMix",
+            (alpha1*rho1*cp1Heat + alpha2*rho2*cp2Heat)/rho
+        );
+        TEqn -= coupling.particleHeatSource(T, kappaMix, cpMix, mixture.mu()());
+    }
     TEqn.relax();
     fvOptions.constrain(TEqn);
     TEqn.solve();
     fvOptions.correct(T);
+    coupling.correctParticleHeat(T);
+    if (coupling.particleHeatActive())
+    {
+        const scalar Ef = gSum((rhoCp*T)().primitiveField()*mesh.V());
+        const scalar Ep = coupling.particleHeatContent();
+        Info<< "particleHeat: energy fluid+resolved " << Ef
+            << " point particles " << Ep << " total " << Ef + Ep << endl;
+    }
 }
