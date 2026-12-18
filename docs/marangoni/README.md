@@ -168,6 +168,18 @@ reverse it. The sweep (about 5 mm/s) is still about 30 times faster than the sur
 0.15 mm/s), so particles still collect towards the rear and equator. With surfactants
 (no Marangoni flow), the shear-only result applies.
 
+### Particle shell, F = 50, Marangoni on with the net force removed (5 cells per radius)
+
+Run `dd/st3_on`: the same setup as `st1_off`, with `marangoniNetForce remove`. The drop now stays held
+(drift of a few um). Plot: `shell_sweep_on_off.png`.
+* In both runs the particles end up swept to the rear: 80-95% are in the rear half between 2.0 and 2.4 ms.
+* With Marangoni on the cloud sloshes: rear at 1.1-1.5 ms, front at 1.6 ms, then rear again.
+  It does not settle into a weaker steady sweep.
+* At 2.6 ms, before the shell locked (2.98 ms without Marangoni), the remaining film broke up.
+  Evaporation jumped 25 times and the particles were blown downstream. So no final shell exists for this run.
+* Not conclusive: at 5 cells per radius the F-scaled particle case cannot separate a sweep
+  reduction of the size measured in the fine drop (about half) from this unsteadiness.
+
 ## Surface-temperature noise (5 cells per radius)
 
 Tried on the still-air octant drop (Marangoni off, so all variants have the same flow;
