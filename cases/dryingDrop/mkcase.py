@@ -16,7 +16,8 @@ Usage: mkcase.py <base> <out> [method=dem] [phi=0.1] [F=50] [seed=1] key=val...
 Options: liquidSink (sharp), contactAngle (deg, 30), endTime (s, 0.004), overlap (0.01),
          sigma (0.072), kp (1: kernelPhaseWeighting),
          crust (0: off; 1: constant/crustProperties, coverage criterion,
-                diffusionExponent 1.5, and residualEvaporation on)
+                diffusionExponent 1.5, residualEvaporation and
+                conserveLiquidVolumeFluidFraction on)
 """
 import json, math, os, re, shutil, sys
 import numpy as np
@@ -188,6 +189,8 @@ if opt.get("crust", "0") == "1":
       "centre (0 0 0);\ndiffusionExponent 1.5;\nwriteInterval 10;\n")
     with open(os.path.join(out, "constant/evaporationProperties"), "a") as fe:
         fe.write("residualEvaporation true;\n")
+    with open(os.path.join(out, "constant/resolvedCouplingProperties"), "a") as fr:
+        fr.write("conserveLiquidVolumeFluidFraction true;\n")
 
 w("Allrun", """#!/bin/sh
 cd ${0%%/*} || exit 1

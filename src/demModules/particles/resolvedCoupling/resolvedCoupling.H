@@ -235,6 +235,8 @@ private:
 
     //- Copy the extrapolated alpha into alpha.oldTime() (advection base)
     bool syncOldTime_;
+    //- Liquid volume as alpha alphac V with point particles (default false)
+    bool conserveFluidFraction_;
 
     //- Weight of the semi-implicit surface-tension term (0 = off)
     scalar stImplicit_;
