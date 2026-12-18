@@ -6,6 +6,7 @@ EXE_INC = \
     -Iboundaries \
     -Iinterface/plicRDFperiodic \
     -Iinterface/capillaryTimeStep \
+    -Iinterface/surfaceTension \
     -Iframe \
     -Ievaporation \
     -Isuspension \

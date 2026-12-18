@@ -6,6 +6,7 @@ EXE_INC = \
     -I../../src/demModules/boundaries \
     -I../../src/demModules/interface/plicRDFperiodic \
     -I../../src/demModules/interface/capillaryTimeStep \
+    -I../../src/demModules/interface/surfaceTension \
     -I../../src/demModules/frame \
     -I../../src/demModules/evaporation \
     -I../../src/demModules/crust \

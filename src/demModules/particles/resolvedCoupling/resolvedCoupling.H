@@ -39,6 +39,7 @@ Description
 #include "periodicImages.H"
 #include "particleCrust.H"
 #include "particleHeat.H"
+#include "variableSurfaceTension.H"
 #include "OFstream.H"
 #include "indexedOctree.H"
 #include "treeDataPoint.H"
@@ -539,6 +540,10 @@ private:
         //- Lock jammed shell particles and write the crust state
         void updateCrust();
 
+        //- Variable surface tension / Marangoni stress
+        //  (constant/surfaceTensionProperties; absent = constant sigma)
+        autoPtr<variableSurfaceTension> stModel_;
+
         //- Particle temperature module (constant/particleHeatProperties;
         //  absent = off), see particleHeatCoupling.C
         autoPtr<particleHeat> heat_;
@@ -822,6 +827,12 @@ public:
 
         //- Surface tension coefficient
         scalar sigma() const { return sigma_; }
+
+        //- Variable surface tension module (null when off)
+        const variableSurfaceTension* surfaceTension() const
+        {
+            return stModel_.get();
+        }
 
         //- Capillary potential mu = sigma K (surfaceForce potential; zero
         //  otherwise). Physical pressure = p_rgh + rho gh + alpha mu.

@@ -5,6 +5,7 @@ particles/particleHeat/particleHeat.C
 particles/sphereContact/makeSphereContact.C
 interface/plicRDFperiodic/reconstructedDistanceFunctionPeriodic.C
 interface/plicRDFperiodic/plicRDFperiodic.C
+interface/surfaceTension/variableSurfaceTension.C
 frame/dropFrame.C
 interface/capillaryTimeStep/capillaryTimeStep.C
 evaporation/interfaceEvaporation.C

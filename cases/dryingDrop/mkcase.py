@@ -13,8 +13,19 @@ Usage: mkcase.py <base> <out> [method=dem] [phi=0.1] [F=50] [seed=1] key=val...
            the receding surface stays ~1e-4, particle Stokes number << 1.
            accel=diff scales vapour diffusivity and gas conductivity instead
            (unstable above F ~ 10).
+  domain : octant (default; symmetry planes x, y, z = 0) or quarterX (drop in
+           a stream along x, tools/evap/mkcase.py --geom stream3D base:
+           symmetry planes y = 0 and z = 0, particles on both sides of x = 0)
+  rhoP   : particle density (2200). In a held drop (holdDrop mode force) the
+           holding acceleration makes particles sediment; with the F-scaled
+           liquid density the excess density is ~F times too large, so
+           rhoP = liquid density (neutrally buoyant) isolates other effects.
 Options: liquidSink (sharp), contactAngle (deg, 30), endTime (s, 0.004), overlap (0.01),
          sigma (0.072), kp (1: kernelPhaseWeighting),
+         marangoni (0: off; 1: sigma(T) of water scaled by F with Marangoni stress,
+                normalForce reference, liquidDepth 1 + nSmooth 8 (quietest at 5 cells
+                per radius), stress ramped in from marangoniStart 1.5e-4 s over
+                marangoniRamp 1e-4 s; off: same file with the stress off),
          crust (0: off; 1: constant/crustProperties, coverage criterion,
                 diffusionExponent 1.5, residualEvaporation and
                 conserveLiquidVolumeFluidFraction on)
@@ -42,7 +53,8 @@ sigma = float(opt.get("sigma", 0.072))
 P = json.load(open(os.path.join(base, "params.json")))
 R0 = P["R"]
 d = 3e-6
-rhoP = 2200.0
+rhoP = float(opt.get("rhoP", 2200.0))
+domain = opt.get("domain", "octant")
 lCG = float(method[2:]) if method.startswith("cg") else \
       float(method[5:]) if method.startswith("mppic") else 1.0
 dP = d*lCG
@@ -102,14 +114,19 @@ if "alphaRhoPhic" not in fs:
 # apart too, so the full drop would be non-overlapping)
 rng = np.random.default_rng(seed)
 Nfull = phi0*(R0/(dP/2))**3
-N = int(round(Nfull/8))
+N = int(round(Nfull/(4 if domain == "quarterX" else 8)))
 pts = []
 rmax = R0 - 0.6*dP
 tries = 0
 while len(pts) < N and tries < 2000000:
     tries += 1
     p = rng.uniform(0, rmax, 3)
-    if np.linalg.norm(p) > rmax or np.any(p < 0.5*dP*1.02):
+    if domain == "quarterX":
+        p[0] = rng.uniform(-rmax, rmax)
+        lowSide = np.any(p[1:] < 0.5*dP*1.02)
+    else:
+        lowSide = np.any(p < 0.5*dP*1.02)
+    if np.linalg.norm(p) > rmax or lowSide:
         continue
     if pts and np.min(np.linalg.norm(np.array(pts) - p, axis=1)) < dP*1.02:
         continue
@@ -196,6 +213,20 @@ if opt.get("crust", "0") == "1":
         fe.write("residualEvaporation true;\n")
     with open(os.path.join(out, "constant/resolvedCouplingProperties"), "a") as fr:
         fr.write("conserveLiquidVolumeFluidFraction true;\n")
+# Marangoni stress (constant/surfaceTensionProperties). sigma(T) of water
+# (IAPWS) scaled by F: keeps the Marangoni number and the ratio of Marangoni
+# speed to surface recession speed of the real drop. normalForce reference:
+# the lowered case sigma would otherwise vary ~F*0.072/sigma0 times too much.
+# 0: no file (bit-identical to v0.4.0); 1: stress on; off: sigma(T) file with
+# the stress switched off (same smoothing, for on/off pairs).
+mar = opt.get("marangoni", "0")
+if mar in ("1", "off"):
+    w("constant/surfaceTensionProperties",
+      "FoamFile { version 2.0; format ascii; class dictionary; object surfaceTensionProperties; }\n"
+      "model water;\nT0 %g;\nsigmaTScale %g;\nnormalForce reference;\nmarangoni %s;\n"
+      "surfaceTemperature liquid;\nliquidDepth %s;\nnSmooth %s;\nmarangoniStart %s;\nmarangoniRamp %s;\n"
+      % (P["TL"], F, "true" if mar == "1" else "false", opt.get("liquidDepth", "1"),
+         opt.get("nSmooth", "8"), opt.get("marangoniStart", "1.5e-4"), opt.get("marangoniRamp", "1e-4")))
 
 m2 = opt.get("m2", "0") == "1"
 on = lambda k: opt.get(k, "1" if m2 else "0") == "1"
@@ -230,6 +261,7 @@ python3 /home/user/deminterfoam/tools/evap/initT.py .
 """ % (os.path.basename(out), os.path.basename(out)))
 os.chmod(os.path.join(out, "Allrun"), 0o755)
 P.update(dict(method=method, phi0=phi0, F=F, seed=seed, N=len(pts), dP=dP, lCG=lCG,
+              domain=domain, rhoP=rhoP,
               contactAngle=theta, sigma=sigma, kn=kn, endTime=endTime))
 json.dump(P, open(os.path.join(out, "params.json"), "w"), indent=1)
 print("N=%d (full drop %.0f) dP=%.1f um kn=%.3g contact time %.2g s" %

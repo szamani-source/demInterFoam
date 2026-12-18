@@ -497,6 +497,7 @@ Foam::resolvedCoupling::resolvedCoupling
     // Particle temperature module (milestone M2):
     // constant/particleHeatProperties
     heat_ = particleHeat::New(mesh_);
+    stModel_ = variableSurfaceTension::New(mesh_, sigma_);
 }
 
 
@@ -2800,6 +2801,20 @@ Foam::resolvedCoupling::surfaceTensionForce
     const surfaceVectorField gradAlphaf(fvc::interpolate(gradAlpha));
     surfaceVectorField nHatfv(gradAlphaf/(mag(gradAlphaf) + deltaN));
 
+    // Variable surface tension (constant/surfaceTensionProperties): local
+    // sigma in the normal force, Marangoni stress added below
+    if (stModel_)
+    {
+        stModel_->correct(alpha1);
+    }
+    const bool varSigma = stModel_ && stModel_->variableNormal();
+    const scalarField* sigC =
+        varSigma ? &stModel_->sigmaField().primitiveField() : nullptr;
+    auto sigmaAt = [&](const label celli) -> scalar
+    {
+        return sigC ? (*sigC)[celli] : sigma_;
+    };
+
     if (correctNormal_ && particles_.size())
     {
         // Contact angle through the liquid (alpha1 = 1):
@@ -2914,7 +2929,7 @@ Foam::resolvedCoupling::surfaceTensionForce
         {
             if (isIface[celli] && K[celli] != 0)
             {
-                mu[celli] = sigma_*K[celli];
+                mu[celli] = sigmaAt(celli)*K[celli];
                 known[celli] = true;
             }
             else
@@ -3066,7 +3081,7 @@ Foam::resolvedCoupling::surfaceTensionForce
                        *(0.5/r[o] + 0.5/rN[i]);
                 }
             }
-            mu *= sigma_/V;
+            if (sigC) { mu *= (*sigC)/V; } else { mu *= sigma_/V; }
             known = true;
         }
 
@@ -3131,7 +3146,14 @@ Foam::resolvedCoupling::surfaceTensionForce
                 }
             }
             // mu_i = sigma (dA_h/dalpha_i) / V_i: per unit volume of alpha
-            mu *= sigma_/mesh_.V().field();
+            if (sigC)
+            {
+                mu *= (*sigC)/mesh_.V().field();
+            }
+            else
+            {
+                mu *= sigma_/mesh_.V().field();
+            }
             // Sign: K = -div(nHat) for nHat towards the liquid; the adjoint
             // sum above is +sum (nP - nN).S = -div_h^T nHat
             known = true;
@@ -3368,15 +3390,37 @@ Foam::resolvedCoupling::surfaceTensionForce
     else if (curvatureModel_ == "paraboloid")
     {
         paraboloidCurvature(alpha1);
-        tF = dimensionedScalar("sigma", dimMass/sqr(dimTime), sigma_)
-           *KfPtr_()*fvc::snGrad(alpha1);
+        if (varSigma)
+        {
+            tF = fvc::interpolate(stModel_->sigmaField())
+               *KfPtr_()*fvc::snGrad(alpha1);
+        }
+        else
+        {
+            tF = dimensionedScalar("sigma", dimMass/sqr(dimTime), sigma_)
+               *KfPtr_()*fvc::snGrad(alpha1);
+        }
     }
     else
     {
         const surfaceScalarField nHatf(nHatfv & Sf);
         const volScalarField K(-fvc::div(nHatf));
-        tF = dimensionedScalar("sigma", dimMass/sqr(dimTime), sigma_)
-           *fvc::interpolate(K)*fvc::snGrad(alpha1);
+        if (varSigma)
+        {
+            tF = fvc::interpolate(stModel_->sigmaField()*K)
+               *fvc::snGrad(alpha1);
+        }
+        else
+        {
+            tF = dimensionedScalar("sigma", dimMass/sqr(dimTime), sigma_)
+               *fvc::interpolate(K)*fvc::snGrad(alpha1);
+        }
+    }
+
+    // Marangoni (tangential) stress grad_s(sigma) |grad(alpha)|
+    if (stModel_ && stModel_->marangoni())
+    {
+        tF.ref() += stModel_->marangoniForce(alpha1, nHatfv, gradAlphaf);
     }
 
     alphaPtr_ = &alpha1;
