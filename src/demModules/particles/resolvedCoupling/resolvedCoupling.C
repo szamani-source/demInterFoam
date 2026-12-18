@@ -217,7 +217,7 @@ Foam::resolvedCoupling::resolvedCoupling
     syncOldTime_(dict_.getOrDefault<bool>("syncOldTime", true)),
     conserveFluidFraction_
     (
-        dict_.getOrDefault<bool>("conserveLiquidVolumeFluidFraction", false)
+        dict_.getOrDefault<bool>("conserveLiquidVolumeFluidFraction", true)
     ),
     stImplicit_(dict_.getOrDefault<scalar>("semiImplicitSurfaceTension", 0)),
     muForm_(dict_.getOrDefault<word>("muForm", "curvature")),
