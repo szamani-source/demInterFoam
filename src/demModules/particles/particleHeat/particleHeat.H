@@ -55,6 +55,14 @@ Description
         history      true;    // unsteady conduction (history) term
         historyWindow 1000;   // steps kept in the history
         resolvedSolid true;   // lambda mixing for resolved particles
+        stencil      auto;    // point particles: fluid temperature and heat
+                              // deposit in the particle's own cell (cell),
+                              // over the drag kernel (kernel), or cell when
+                              // d < cell size else kernel (auto, default).
+                              // The kernel (width max(3h, 3d)) reaches far
+                              // beyond a sub-cell particle: at an interface
+                              // it bridges hot gas and liquid over 3 cells
+                              // and makes a drop dry ~30% too fast.
 
     State: particle temperatures keyed by (origProc, origId), kept on every
     processor (computed from reduced data) and written to
@@ -90,6 +98,7 @@ private:
     scalar k_;
     scalar T0_;
     word nusselt_;
+    word stencil_;
     bool resolvedSolid_;
 
     //- Current particle temperatures
@@ -125,6 +134,7 @@ public:
     scalar cp() const { return cp_; }
     scalar k() const { return k_; }
     bool resolvedSolid() const { return resolvedSolid_; }
+    const word& stencil() const { return stencil_; }
 
     bool historyOn() const { return history_; }
 

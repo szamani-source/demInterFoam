@@ -557,6 +557,16 @@ private:
         //  (reduced over processors)
         scalarList kernelAverage(const volScalarField& f) const;
 
+        //- Fluid temperature seen by each point particle for the heat
+        //  exchange (particleHeat stencil). depCell[k]: >= 0 deposit into
+        //  this local cell, -1 cell stencil but owned by another processor,
+        //  -2 kernel stencil (reduced over processors)
+        scalarList heatFluidT
+        (
+            const volScalarField& T,
+            labelList& depCell
+        ) const;
+
         //- Diffusion smoothing of deposited fields
         scalar smoothingBandwidth() const;
         void smoothScalar(scalarField& f) const;

@@ -26,6 +26,7 @@ Foam::particleHeat::particleHeat(const fvMesh& mesh, const dictionary& dict)
     k_(dict.get<scalar>("kParticle")),
     T0_(dict.getOrDefault<scalar>("T0", -1)),
     nusselt_(dict.getOrDefault<word>("nusselt", "ranzMarshall")),
+    stencil_(dict.getOrDefault<word>("stencil", "auto")),
     resolvedSolid_(dict.getOrDefault<bool>("resolvedSolid", true)),
     history_(dict.getOrDefault<bool>("history", true)),
     historyWindow_(dict.getOrDefault<label>("historyWindow", 1000)),
@@ -35,6 +36,12 @@ Foam::particleHeat::particleHeat(const fvMesh& mesh, const dictionary& dict)
     {
         FatalIOErrorInFunction(dict)
             << "nusselt " << nusselt_ << ": use ranzMarshall or conduction"
+            << exit(FatalIOError);
+    }
+    if (stencil_ != "auto" && stencil_ != "cell" && stencil_ != "kernel")
+    {
+        FatalIOErrorInFunction(dict)
+            << "stencil " << stencil_ << ": use auto, cell or kernel"
             << exit(FatalIOError);
     }
 
@@ -53,6 +60,7 @@ Foam::particleHeat::particleHeat(const fvMesh& mesh, const dictionary& dict)
     }
 
     Info<< "particleHeat: cp " << cp_ << " k " << k_ << " Nu " << nusselt_
+        << " stencil " << stencil_
         << " T0 " << (T0_ < 0 ? word("fluid") : Foam::name(T0_))
         << " resolvedSolid " << resolvedSolid_
         << " history " << history_ << " (window " << historyWindow_ << ")"

@@ -2,8 +2,8 @@
 """Test 2 with locking: compare the four methods (explicit DEM, coarse-
 grained DEM, MP-PIC parcels: crust module; continuum: suspension crust).
 
-Usage: compare_crust.py <out.png> <case> ... (case names ending in _cont are
-continuum runs). Writes <out>.json and prints a table.
+Usage: compare_crust.py <out.png> <case>[:label] ... (case names ending in
+_cont are continuum runs; env TITLE sets the figure title). Writes <out>.json and prints a table.
 
 Per method: liquid-equivalent radius R(t) (octant liquid volume), lock time
 (locked solids reach half of all solids), crust outer and inner radius and
@@ -76,10 +76,11 @@ cases = sys.argv[2:]
 fig, ax = plt.subplots(1, 2, figsize=(12, 4.6))
 res = {}
 for i, c in enumerate(cases):
+    c, _, lab = c.partition(":")  # optional legend label: case:label
     P = json.load(open(c + "/params.json"))
     t, V = logR(c)
     R0 = (6*V[0]/math.pi)**(1/3)
-    name = {"dem": "explicit DEM", "cont": "continuum"}.get(P["method"], P["method"])
+    name = lab or {"dem": "explicit DEM", "cont": "continuum"}.get(P["method"], P["method"])
     col = "C%d" % i
     ax[0].plot(t*1e3, (6*V/math.pi)**(1/3)/R0, color=col, label=name + ": liquid radius")
     tDry = float(t[np.argmax(V < 1e-3*V[0])]) if np.any(V < 1e-3*V[0]) else None
@@ -107,7 +108,7 @@ ax[0].set_xlabel("t (ms)"); ax[0].set_ylabel("radius / R0"); ax[0].set_ylim(0, 1
 ax[0].set_title("liquid radius (solid) and crust outer radius (dashed)"); ax[0].legend(fontsize=7)
 ax[1].set_xlabel("t (ms)"); ax[1].set_ylabel("locked fraction of solids"); ax[1].set_title("locking")
 ax[1].legend(fontsize=7)
-fig.suptitle("Test 2 drying drop with locking: four methods")
+fig.suptitle(os.environ.get("TITLE", "Test 2 drying drop with locking: four methods"))
 fig.tight_layout(); fig.savefig(out, dpi=130)
 json.dump(res, open(out.rsplit(".", 1)[0] + ".json", "w"), indent=1)
 print("%-14s %8s %9s %9s %9s %9s" % ("method", "tLock ms", "Rout/R0", "Rin/R0", "porosity", "tDry ms"))

@@ -171,6 +171,61 @@ void Foam::resolvedCoupling::addSolidHeat
 }
 
 
+Foam::scalarList Foam::resolvedCoupling::heatFluidT
+(
+    const volScalarField& T,
+    labelList& depCell
+) const
+{
+    const label np = particles_.size();
+    const word& st = heat_->stencil();
+    const scalarField& V = mesh_.V();
+    const scalar lCG = coarseGrainRatio_;
+
+    // Owning processor (lowest that holds the particle's cell) and whether
+    // the cell stencil applies (auto: real diameter below the cell size)
+    labelList owner(np, labelMax);
+    scalarList useCell(np, Zero);
+    forAll(particles_, k)
+    {
+        const label ci = (k < pCell_.size()) ? pCell_[k] : -1;
+        if (ci < 0) continue;
+        owner[k] = Pstream::myProcNo();
+        const scalar dReal = particles_[k].d/lCG;
+        if (st == "cell" || (st == "auto" && dReal < Foam::cbrt(V[ci])))
+        {
+            useCell[k] = 1;
+        }
+    }
+    Pstream::listReduce(owner, minOp<label>());
+    Pstream::listReduce(useCell, maxOp<scalar>());
+
+    scalarList Tf(kernelAverage(T));
+    scalarList Tc(np, Zero);
+    depCell.setSize(np);
+    forAll(particles_, k)
+    {
+        depCell[k] = -2;
+        if (useCell[k] > 0)
+        {
+            depCell[k] = -1;
+            const label ci = (k < pCell_.size()) ? pCell_[k] : -1;
+            if (ci >= 0 && owner[k] == Pstream::myProcNo())
+            {
+                depCell[k] = ci;
+                Tc[k] = T[ci];
+            }
+        }
+    }
+    Pstream::listReduce(Tc, sumOp<scalar>());
+    forAll(particles_, k)
+    {
+        if (depCell[k] != -2) Tf[k] = Tc[k];
+    }
+    return Tf;
+}
+
+
 Foam::tmp<Foam::fvScalarMatrix> Foam::resolvedCoupling::particleHeatSource
 (
     volScalarField& T,
@@ -204,7 +259,8 @@ Foam::tmp<Foam::fvScalarMatrix> Foam::resolvedCoupling::particleHeatSource
     const scalar dt = mesh_.time().deltaTValue();
     const scalar pi = constant::mathematical::pi;
 
-    const scalarList Tf(kernelAverage(T));
+    labelList depCell;
+    const scalarList Tf(heatFluidT(T, depCell));
     const scalarList kf(particleValues(kappa, particles_, pCell_));
     const scalarList cpf(particleValues(cp, particles_, pCell_));
     const scalarList rhof(particleValues(rho_, particles_, pCell_));
@@ -213,6 +269,8 @@ Foam::tmp<Foam::fvScalarMatrix> Foam::resolvedCoupling::particleHeatSource
     const scalarField& V = mesh_.V();
     scalarField K(mesh_.nCells(), Zero);
     scalarField Su(mesh_.nCells(), Zero);
+    scalarField Kc(mesh_.nCells(), Zero);    // cell stencil (not smoothed)
+    scalarField Suc(mesh_.nCells(), Zero);
     const scalar lCG = coarseGrainRatio_;
 
     forAll(particles_, k)
@@ -256,7 +314,13 @@ Foam::tmp<Foam::fvScalarMatrix> Foam::resolvedCoupling::particleHeatSource
         heatQx_[k] = Qx;
         const scalar f = C/(C + hA*dt);
         const scalar hAe = hA*f;
-        if (k < kCells_.size())
+        if (depCell[k] >= 0)
+        {
+            const label ci = depCell[k];
+            Kc[ci] += hAe/V[ci];
+            Suc[ci] += (hAe*Tp0 - Qx*f)/V[ci];
+        }
+        else if (depCell[k] == -2 && k < kCells_.size())
         {
             forAll(kCells_[k], i)
             {
@@ -272,6 +336,8 @@ Foam::tmp<Foam::fvScalarMatrix> Foam::resolvedCoupling::particleHeatSource
         smoothScalar(K);
         smoothScalar(Su);
     }
+    K += Kc;
+    Su += Suc;
 
     fvScalarMatrix& M = tM.ref();
     // Source  Su - K T  (per unit volume) on the right-hand side
@@ -300,7 +366,8 @@ void Foam::resolvedCoupling::correctParticleHeat(const volScalarField& T)
     // Point particles: backward Euler with the new fluid temperature
     if (unresolved_ && heatHA_.size() == np)
     {
-        const scalarList Tf(kernelAverage(T));
+        labelList depCell;
+        const scalarList Tf(heatFluidT(T, depCell));
         forAll(particles_, k)
         {
             const scalar hA = heatHA_[k];
