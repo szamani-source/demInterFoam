@@ -91,13 +91,13 @@ boundary
 cyc = '    "(left|right)" { type cyclic; }\n' if periodic else ''
 w('0.orig/U', hdr('volVectorField', 'U') + 'dimensions [0 1 -1 0 0 0 0];\ninternalField uniform (0 0 0);\nboundaryField\n{\n%s    walls { type noSlip; }\n}\n' % cyc)
 w('0.orig/p_rgh', hdr('volScalarField', 'p_rgh') + 'dimensions [1 -1 -2 0 0 0 0];\ninternalField uniform 0;\nboundaryField\n{\n%s    walls { type fixedFluxPressure; value uniform 0; }\n}\n' % cyc)
-w('0.orig/alpha.water', hdr('volScalarField', 'alpha.water') + 'dimensions [0 0 0 0 0 0 0];\ninternalField uniform 1;\nboundaryField\n{\n%s    walls { type zeroGradient; }\n}\n' % cyc)
+w('0.orig/alpha.water', hdr('volScalarField', 'alpha.water') + 'dimensions [0 0 0 0 0 0 0];\ninternalField uniform %g;\nboundaryField\n{\n%s    walls { type zeroGradient; }\n}\n' % (g('alpha', 1.0), cyc))
 if heat:
     w('0.orig/T', hdr('volScalarField', 'T') + 'dimensions [0 0 0 1 0];\ninternalField uniform %g;\nboundaryField\n{\n%s    walls { type zeroGradient; }\n}\n' % (Tf, cyc))
     w('constant/evaporationProperties', hdr('dictionary', 'evaporationProperties') +
       'evaporation false;\nlatentHeat false;\nsolveEnergy true;\ncpLiquid %g; cpGas 1007; kLiquid %g; kGas 0.0263;\n' % (cpL, kL))
     w('constant/particleHeatProperties', hdr('dictionary', 'particleHeatProperties') +
-      'cpParticle %g;\nkParticle %g;\nT0 %g;\nnusselt %s;\nresolvedSolid true;\n' % (cpP, kP, T0, nu))
+      'cpParticle %g;\nkParticle %g;\nT0 %g;\nnusselt %s;\nresolvedSolid true;\nhistory %s;\n' % (cpP, kP, T0, nu, 'true' if g('history', True) else 'false'))
 
 w('constant/g', hdr('uniformDimensionedVectorField', 'g') + 'dimensions [0 1 -2 0 0 0 0];\nvalue (0 0 %g);\n' % (-grav))
 w('constant/transportProperties', hdr('dictionary', 'transportProperties') +
@@ -114,6 +114,7 @@ if T == 'heatResolved':
     rc += 'unresolved false;\nfixedParticles true;\n'
 else:
     rc += 'unresolved true; dragCd CliftGauvin; implicitAddedMass true; implicitDrag true;\n'
+    rc += 'contactDrag %s;\n' % ('true' if g('contactDrag', True) else 'false')
 if brown:
     rc += 'brownianMotion true; brownianTemperature %g; brownianSeed %d;\n' % (g('Tbrown', 293.15), seed)
 w('constant/resolvedCouplingProperties', hdr('dictionary', 'resolvedCouplingProperties') + rc)

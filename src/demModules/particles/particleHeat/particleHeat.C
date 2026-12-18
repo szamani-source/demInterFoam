@@ -27,6 +27,8 @@ Foam::particleHeat::particleHeat(const fvMesh& mesh, const dictionary& dict)
     T0_(dict.getOrDefault<scalar>("T0", -1)),
     nusselt_(dict.getOrDefault<word>("nusselt", "ranzMarshall")),
     resolvedSolid_(dict.getOrDefault<bool>("resolvedSolid", true)),
+    history_(dict.getOrDefault<bool>("history", true)),
+    historyWindow_(dict.getOrDefault<label>("historyWindow", 1000)),
     timeIndex0_(-1)
 {
     if (nusselt_ != "ranzMarshall" && nusselt_ != "conduction")
@@ -52,7 +54,9 @@ Foam::particleHeat::particleHeat(const fvMesh& mesh, const dictionary& dict)
 
     Info<< "particleHeat: cp " << cp_ << " k " << k_ << " Nu " << nusselt_
         << " T0 " << (T0_ < 0 ? word("fluid") : Foam::name(T0_))
-        << " resolvedSolid " << resolvedSolid_ << endl;
+        << " resolvedSolid " << resolvedSolid_
+        << " history " << history_ << " (window " << historyWindow_ << ")"
+        << endl;
 }
 
 
@@ -86,6 +90,78 @@ Foam::scalar Foam::particleHeat::Nu(const scalar Re, const scalar Pr) const
         return 2;
     }
     return 2 + 0.6*Foam::sqrt(max(Re, scalar(0)))*Foam::cbrt(max(Pr, scalar(0)));
+}
+
+
+Foam::scalar Foam::particleHeat::historyIntegral
+(
+    const labelPair& key,
+    const scalar tNew,
+    const scalar tStart,
+    const scalar dTstart,
+    scalar& dTn
+)
+{
+    auto it = hist_.find(key);
+    if (!it.good())
+    {
+        history h;
+        h.t0 = tStart;
+        h.J0 = dTstart;
+        h.t.append(tStart);
+        h.dT.append(dTstart);
+        hist_.set(key, h);
+        it = hist_.find(key);
+    }
+    const history& h = it.val();
+    // Points at or after tNew belong to an earlier outer iteration of this
+    // step: ignore them
+    label n = h.t.size();
+    while (n > 1 && h.t[n-1] >= tNew*(1 - 1e-12)) --n;
+    dTn = h.dT[n-1];
+    scalar I = 0;
+    if (tNew > h.t0)
+    {
+        I += h.J0/Foam::sqrt(tNew - h.t0);
+    }
+    for (label j = 0; j + 1 < n; ++j)
+    {
+        const scalar dtj = h.t[j+1] - h.t[j];
+        if (dtj <= 0) continue;
+        I +=
+            (h.dT[j+1] - h.dT[j])/dtj
+           *2*(Foam::sqrt(tNew - h.t[j]) - Foam::sqrt(tNew - h.t[j+1]));
+    }
+    return I;
+}
+
+
+void Foam::particleHeat::recordHistory
+(
+    const labelPair& key,
+    const scalar t,
+    const scalar dT
+)
+{
+    auto it = hist_.find(key);
+    if (!it.good()) return;
+    history& h = it.val();
+    while (h.t.size() > 1 && h.t.last() >= t*(1 - 1e-12))
+    {
+        h.t.remove();
+        h.dT.remove();
+    }
+    h.t.append(t);
+    h.dT.append(dT);
+    if (h.t.size() > historyWindow_ + 1)
+    {
+        // Drop the oldest interval (its weight decays as 1/sqrt(age))
+        const label nDrop = h.t.size() - historyWindow_ - 1;
+        const scalarList tt(SubList<scalar>(h.t, h.t.size() - nDrop, nDrop));
+        const scalarList dd(SubList<scalar>(h.dT, h.dT.size() - nDrop, nDrop));
+        h.t = tt;
+        h.dT = dd;
+    }
 }
 
 
@@ -136,6 +212,13 @@ void Foam::particleHeat::retain(const List<labelPair>& keys)
         if (it.good()) keep.set(k, it.val());
     }
     Tp_.transfer(keep);
+    HashTable<history, labelPair, labelPair::hasher> hk(2*keys.size());
+    for (const labelPair& k : keys)
+    {
+        const auto it = hist_.cfind(k);
+        if (it.good()) hk.set(k, it.val());
+    }
+    hist_.transfer(hk);
 }
 
 

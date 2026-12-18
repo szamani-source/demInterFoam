@@ -21,6 +21,18 @@ Description
     response times far below the time step and conserves energy exactly:
         fluid source  hA' (Tp^n - T),  hA' = hA C/(C + hA dt),  C = m cp
         particle      Tp' = (C Tp^n + hA dt Tf')/(C + hA dt)
+    Unsteady conduction (history true, default): the quasi-steady Nu law
+    misses the heat stored in the fluid boundary layer, which dominates for
+    t ~ tau when rho_p cp_p is not much larger than rho_f cp_f (40% error in
+    Tp against exact conduction for silica in water). The exact Laplace-space
+    solution for an isothermal sphere in a conducting fluid,
+    q = 4 pi k R (1 + R sqrt(s/alpha)) dT, gives the heat analogue of the
+    Basset force:
+        Q = hA dT + 4 pi k R  R/sqrt(pi alpha) int_0^t (d dT/ds)/sqrt(t - s) ds
+    (dT = Tf - Tp, alpha = k/(rho cp) of the fluid at the particle; initial
+    jump included). The integral is evaluated exactly for piecewise linear
+    dT over the last historyWindow steps; its newest interval is implicit.
+    The history is not written at restart (it restarts empty).
     Coarse-grained parcels (coarseGrainRatio l) exchange as l^3 particles
     of diameter d/l: hA scales by l^2.
 
@@ -40,6 +52,8 @@ Description
         T0           -1;      // initial particle T [K]; < 0: fluid T at
                               // the particle on the first step
         nusselt      ranzMarshall;  // or conduction (Nu = 2)
+        history      true;    // unsteady conduction (history) term
+        historyWindow 1000;   // steps kept in the history
         resolvedSolid true;   // lambda mixing for resolved particles
 
     State: particle temperatures keyed by (origProc, origId), kept on every
@@ -81,6 +95,18 @@ private:
     //- Current particle temperatures
     tableType Tp_;
 
+    //- History of dT = Tf - Tp (unsteady conduction term)
+    struct history
+    {
+        scalar t0 = 0;      // first time the particle was seen
+        scalar J0 = 0;      // dT jump at t0
+        DynamicList<scalar> t;
+        DynamicList<scalar> dT;
+    };
+    bool history_;
+    label historyWindow_;
+    HashTable<history, labelPair, labelPair::hasher> hist_;
+
     //- Temperatures at the start of the current time step
     tableType Tp0_;
     label timeIndex0_;
@@ -99,6 +125,23 @@ public:
     scalar cp() const { return cp_; }
     scalar k() const { return k_; }
     bool resolvedSolid() const { return resolvedSolid_; }
+
+    bool historyOn() const { return history_; }
+
+    //- History integral int (d dT/ds)/sqrt(tNew - s) ds over the stored
+    //  intervals (up to time tn), and the last stored point (tn, dTn).
+    //  Creates the history (jump dTstart at tStart) if the particle is new.
+    scalar historyIntegral
+    (
+        const labelPair& key,
+        const scalar tNew,
+        const scalar tStart,
+        const scalar dTstart,
+        scalar& dTn
+    );
+
+    //- Store dT at time t (replaces the last point if t is unchanged)
+    void recordHistory(const labelPair& key, const scalar t, const scalar dT);
 
     //- Nusselt number for a particle Reynolds and Prandtl number
     scalar Nu(const scalar Re, const scalar Pr) const;

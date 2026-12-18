@@ -57,8 +57,11 @@ Description
             F_n = -6 pi mu Rs^2 (1/h - 1/hCut) v_n,   h >= hMin
         tangential (Kim & Karrila 1991, equal spheres):
             F_t = -6 pi mu (2 Rs) 4/15 ln(hCut/h) v_t
-        applied as a pairwise implicit (backward Euler) damper, c/(1 + c dt/m*),
-        so it is stable for any sub-step.
+        applied as a pairwise damper c/(1 + c dt/m*) (stable for any
+        sub-step); the sub-step is limited so that c dt/m* <= dampingCourant
+        (default 0.1), which keeps the drag-limited approach speed within
+        ~10%: the cloud integrates the sub-step with its starting velocity,
+        so c dt/m* ~ 1 would halve the effective resistance.
       - vanDerWaals: F = A Rs/(6 h^2) attractive, h >= hMinVdW (Hamaker
         constant of the medium: hamakerLiquid or hamakerGas); constant at
         contact (DMT-like adhesion).
@@ -108,6 +111,7 @@ Description
 #include "volFields.H"
 #include "unitConversion.H"
 #include "constants.H"
+#include "contactDrag.H"
 
 namespace Foam
 {
@@ -160,7 +164,7 @@ class SphereContact
             bool active = false;
             word alphaName = "alpha.water";
             bool lub = false;
-            scalar muL = 1e-3, lubMin = 0.01, lubCut = 0.5;
+            scalar muL = 1e-3, lubMin = 0.01, lubCut = 0.5, dampCo = 0.1;
             bool vdw = false;
             scalar AL = 0, AG = 0, vdwMin = 4e-10, vdwCut = 1;
             bool edl = false;
@@ -173,6 +177,10 @@ class SphereContact
 
         //- Sub-cycles of the current step (for the implicit lubrication)
         mutable label nSub_;
+        bool debugLF_ = false;
+
+        //- Largest beta dt_s/m of the drag in the sub-steps (contactDrag)
+        scalar dampCo_;
 
     // Private Member Functions
 
@@ -537,9 +545,10 @@ class SphereContact
                     );
                     const scalar vn = (vRel & n);   // > 0: approaching
                     const vector vt(vRel - vn*n);
+                    // Inside the cloud evolution the time step is already
+                    // the collision sub-step
                     const scalar dtS =
-                        this->owner().db().time().deltaTValue()
-                       /max(nSub_, label(1));
+                        this->owner().db().time().deltaTValue();
                     const scalar cn =
                         6*pi*lf_.muL*sqr(Rs)*(1.0/hl - 1.0/hCut);
                     const scalar ct =
@@ -607,12 +616,14 @@ class SphereContact
             const dictionary& d = this->coeffDict().subDict("liquidForces");
             lf_.active = d.getOrDefault<bool>("active", true);
             lf_.alphaName = d.getOrDefault<word>("alphaField", "alpha.water");
+            debugLF_ = d.getOrDefault<bool>("debug", false);
             lf_.lub = d.getOrDefault<bool>("lubrication", false);
             if (lf_.lub)
             {
                 lf_.muL = d.get<scalar>("muLiquid");
                 lf_.lubMin = d.getOrDefault<scalar>("lubricationMinGap", 0.01);
                 lf_.lubCut = d.getOrDefault<scalar>("lubricationCutoff", 0.5);
+                lf_.dampCo = d.getOrDefault<scalar>("dampingCourant", 0.1);
             }
             lf_.vdw = d.getOrDefault<bool>("vanDerWaals", false);
             if (lf_.vdw)
@@ -724,7 +735,14 @@ public:
             )
         ),
         periodic_(owner.mesh()),
-        nSub_(1)
+        nSub_(1),
+        dampCo_
+        (
+            this->coeffDict().template getOrDefault<scalar>
+            (
+                "dragDampingCourant", 0.1
+            )
+        )
     {
         const scalar le = Foam::log(max(e_, scalar(1e-6)));
         etaFactor_ = -le/Foam::sqrt(sqr(constant::mathematical::pi) + sqr(le));
@@ -743,7 +761,8 @@ public:
         particleContacts_(cm.particleContacts_),
         periodic_(cm.owner().mesh()),
         lf_(cm.lf_),
-        nSub_(cm.nSub_)
+        nSub_(cm.nSub_),
+        dampCo_(cm.dampCo_)
     {
         buildTree();
     }
@@ -862,7 +881,38 @@ public:
         const scalar kEff = kn_ + liquidStiffness(0.5*dMaxAll);
         const scalar tc =
             constant::mathematical::pi*Foam::sqrt(0.5*mMin/kEff);
-        nSub_ = max(1, label(std::ceil(dt/(tc/nSteps_))));
+        scalar dtS = tc/nSteps_;
+
+        // Velocity-dependent forces (lubrication, drag in the sub-steps)
+        // are integrated with the velocity of the sub-step start; their
+        // damping rate c dt/m must stay small (dampingCourant, default 0.1)
+        // or the drag-limited speed comes out (1 + c dt/m) times too fast
+        if (lf_.active && lf_.lub)
+        {
+            // Largest squeeze-film rate c/m*: 6 pi mu R/(lubMin m), the
+            // same for a particle pair (R* = R/2, m* = m/2) and a wall
+            const scalar R = 0.5*dMaxAll;
+            const scalar cMax =
+                6*constant::mathematical::pi*lf_.muL*R/lf_.lubMin;
+            dtS = min(dtS, lf_.dampCo*mMin/max(cMax, VSMALL));
+        }
+        {
+            scalar rMax = 0;
+            for (const auto& p : this->owner())
+            {
+                const auto it = contactDrag::table().cfind
+                (
+                    labelPair(p.origProc(), p.origId())
+                );
+                if (it.good()) rMax = max(rMax, it.val().beta/p.mass());
+            }
+            reduce(rMax, maxOp<scalar>());
+            if (rMax > 0)
+            {
+                dtS = min(dtS, dampCo_/rMax);
+            }
+        }
+        nSub_ = max(1, label(std::ceil(dt/dtS)));
         return nSub_;
     }
 
@@ -936,6 +986,12 @@ public:
                         p1.omega(), p2.omega(), mEff,
                         aP[&p1], aP[&p2], FL, TL1, TL2
                     );
+                    if (debugLF_)
+                    {
+                        Pout<< "LFdbg h " << -overlap << " vn "
+                            << ((p1.U() - p2.U()) & n) << " FLn " << (FL & n)
+                            << " Fcn " << (F1 & n) << " nSub " << nSub_ << nl;
+                    }
                     F1 += FL; T1 += TL1; T2 += TL2;
                 }
                 p1.f() += F1;
@@ -1047,6 +1103,24 @@ public:
                 }
                 p.f() += F1;
                 p.torque() += T1;
+            }
+        }
+
+        // Drag inside the sub-steps (contactDrag, see contactDrag.H)
+        if (contactDrag::table().size())
+        {
+            // Sub-step (the cloud sets deltaT to it during the collisions)
+            const scalar dtS = this->owner().db().time().deltaTValue();
+            for (auto& p : cloud)
+            {
+                const auto it = contactDrag::table().cfind
+                (
+                    labelPair(p.origProc(), p.origId())
+                );
+                if (!it.good()) continue;
+                const scalar b = it.val().beta;
+                const scalar bI = b/(1 + b*dtS/p.mass());
+                p.f() -= bI*(p.U() - it.val().U);
             }
         }
 

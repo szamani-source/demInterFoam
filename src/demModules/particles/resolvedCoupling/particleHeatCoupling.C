@@ -192,8 +192,10 @@ Foam::tmp<Foam::fvScalarMatrix> Foam::resolvedCoupling::particleHeatSource
     const label np = particles_.size();
     heatHA_.setSize(np);
     heatC_.setSize(np);
+    heatQx_.setSize(np);
     heatHA_ = 0;
     heatC_ = 0;
+    heatQx_ = 0;
     if (!unresolved_ || np == 0)
     {
         return tM;
@@ -226,22 +228,42 @@ Foam::tmp<Foam::fvScalarMatrix> Foam::resolvedCoupling::particleHeatSource
         const scalar Re =
             rhof[k]*mag(Ur)*dReal/max(muf[k], VSMALL);
         const scalar Pr = cpf[k]*muf[k]/max(kf[k], VSMALL);
-        const scalar hA =
+        scalar hA =
             wP*sqr(lCG)*heat_->Nu(Re, Pr)*kf[k]*pi*pk.d;
         const scalar C = wP*pk.mass*heat_->cp();
+        const labelPair kk(pk.procId, pk.id);
+        const scalar Tp0 = heat_->Tp0(kk, Tf[k]);
+        scalar Qx = 0;
+        if (heat_->historyOn())
+        {
+            // Unsteady conduction (heat Basset term), see particleHeat.H:
+            // Q = hA dT' + c beta [2 (dT' - dTn)/sqrt(dt) + Hold]
+            const scalar tNew = mesh_.time().value();
+            const scalar alphaF =
+                kf[k]/max(rhof[k]*cpf[k], VSMALL);
+            const scalar Rr = 0.5*dReal;
+            const scalar beta = Rr/Foam::sqrt(pi*max(alphaF, VSMALL));
+            const scalar c = wP*sqr(lCG)*2*pi*kf[k]*pk.d;   // 4 pi k R l^3
+            scalar dTn = 0;
+            const scalar Hold =
+                heat_->historyIntegral(kk, tNew, tNew - dt, Tf[k] - Tp0, dTn);
+            const scalar bI = c*beta*2/Foam::sqrt(dt);
+            hA += bI;
+            Qx = c*beta*Hold - bI*dTn;
+        }
         heatHA_[k] = hA;
         heatC_[k] = C;
-        const scalar hAe = hA*C/(C + hA*dt);
-        const scalar Tp0 =
-            heat_->Tp0(labelPair(pk.procId, pk.id), Tf[k]);
+        heatQx_[k] = Qx;
+        const scalar f = C/(C + hA*dt);
+        const scalar hAe = hA*f;
         if (k < kCells_.size())
         {
             forAll(kCells_[k], i)
             {
                 const label ci = kCells_[k][i];
-                const scalar kc = hAe*kWeights_[k][i]/V[ci];
-                K[ci] += kc;
-                Su[ci] += kc*Tp0;
+                const scalar w = kWeights_[k][i]/V[ci];
+                K[ci] += hAe*w;
+                Su[ci] += (hAe*Tp0 - Qx*f)*w;
             }
         }
     }
@@ -285,7 +307,16 @@ void Foam::resolvedCoupling::correctParticleHeat(const volScalarField& T)
             const scalar C = heatC_[k];
             if (C <= 0) continue;
             const scalar Tp0 = heat_->Tp0(keys[k], Tf[k]);
-            heat_->set(keys[k], (C*Tp0 + hA*dt*Tf[k])/(C + hA*dt));
+            const scalar Qx = (k < heatQx_.size()) ? heatQx_[k] : 0;
+            const scalar Tpn = (C*Tp0 + dt*(hA*Tf[k] + Qx))/(C + hA*dt);
+            heat_->set(keys[k], Tpn);
+            if (heat_->historyOn())
+            {
+                heat_->recordHistory
+                (
+                    keys[k], mesh_.time().value(), Tf[k] - Tpn
+                );
+            }
         }
     }
 

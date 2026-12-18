@@ -326,6 +326,9 @@ private:
         //- Stokes drag below the Re floor (default on; Sia 2026-12-17)
         bool stokesDragFloor_;
 
+        //- Drag inside the DEM sub-steps (contactDrag, default off)
+        bool contactDrag_;
+
         //- Brownian force on point particles (brownianMotion, default
         //  off); temperature from the particle heat module if on, else
         //  brownianTemperature
@@ -544,6 +547,8 @@ private:
         //  (J/K) of the current step
         scalarList heatHA_;
         scalarList heatC_;
+        //- Explicit (history) part of the point-particle heat flow (W)
+        scalarList heatQx_;
 
         //- Particle temperature log (master)
         autoPtr<OFstream> heatLog_;

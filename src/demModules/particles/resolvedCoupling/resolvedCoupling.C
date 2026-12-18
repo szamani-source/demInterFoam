@@ -32,6 +32,7 @@
 #include "syncTools.H"
 #include "indexedOctree.H"
 #include "treeDataPoint.H"
+#include "contactDrag.H"
 
 // * * * * * * * * * * * * * * * * Constructor * * * * * * * * * * * * * * * //
 
@@ -417,6 +418,14 @@ Foam::resolvedCoupling::resolvedCoupling
         Info<< "resolvedCoupling: implicit added mass (unresolved)" << endl;
     }
     implicitDrag_ = dict_.getOrDefault<bool>("implicitDrag", false);
+    // Drag in the DEM sub-steps (milestone M2, default off; needs
+    // implicitDrag), see contactDrag.H
+    contactDrag_ = dict_.getOrDefault<bool>("contactDrag", false);
+    if (contactDrag_ && !implicitDrag_)
+    {
+        FatalIOErrorInFunction(dict_)
+            << "contactDrag needs implicitDrag true" << exit(FatalIOError);
+    }
     // Brownian motion of point particles (milestone M2, default off)
     brownian_ = dict_.getOrDefault<bool>("brownianMotion", false);
     brownianT_ = dict_.getOrDefault<scalar>("brownianTemperature", 293.15);
@@ -713,7 +722,30 @@ void Foam::resolvedCoupling::moveParticles()
         return;
     }
     impulse(1.0);
+    // Drag inside the DEM sub-steps (contactDrag): drag coefficient and the
+    // post-kick velocity of each point parcel
+    contactDrag::table().clear();
+    if (contactDrag_ && implicitDrag_)
+    {
+        for (auto& p : cloud_)
+        {
+            if (!p.active()) continue;
+            const auto iter =
+                forceIndex_.cfind(key(p.origProc(), p.origId()));
+            if (!iter.good() || iter.val() >= dragCoeff_.size()) continue;
+            const scalar beta = dragCoeff_[iter.val()];
+            if (beta <= 0) continue;
+            // Drag per parcel mass unit: the DEM integrates f/mass with the
+            // single-particle mass (nParticle parcels carry nParticle x)
+            contactDrag::table().set
+            (
+                labelPair(p.origProc(), p.origId()),
+                contactDrag::entry{beta/p.nParticle(), p.U()}
+            );
+        }
+    }
     cloud_.evolve();
+    contactDrag::table().clear();
     if (crust_)
     {
         for (auto& p : cloud_)
