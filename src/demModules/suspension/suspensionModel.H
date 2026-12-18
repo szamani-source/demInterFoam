@@ -44,8 +44,10 @@ Description
         nIter      2;       // Picard passes on D(c), (1 - c)^n
 
     Crust (locking, milestone M1), crust true:
-        A wet cell whose c has reached cLock*cMax and that touches a dry
-        cell (the surface) or a crust cell locks: its solids alpha*c move to
+        A cell that is mostly liquid (alpha >= 0.5), whose c has reached
+        cLock*cMax and that touches a cell below alpha 0.5 (the surface) or
+        a crust cell locks (thin surface films, where c rises first, do not
+        lock: their solids are pushed into the cell behind): its solids alpha*c move to
         the immobile crust field sCrust (solids volume per cell volume) and
         c = 0 there. Solids faces into and out of crust cells are closed, so
         the crust filters the solids of the liquid that still passes through

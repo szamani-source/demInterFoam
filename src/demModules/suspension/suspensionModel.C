@@ -317,7 +317,7 @@ void Foam::suspensionModel::correct
             if (sC[celli] > 0) continue;
             if
             (
-                a[celli] >= alphaMin_ && cS_[celli] >= cLock_*cMax_
+                a[celli] >= 0.5 && cS_[celli] >= cLock_*cMax_
              && touches[celli]
             )
             {
