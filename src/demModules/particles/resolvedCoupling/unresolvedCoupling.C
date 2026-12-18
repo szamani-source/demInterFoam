@@ -966,6 +966,13 @@ void Foam::resolvedCoupling::addUnresolvedForces
         DUf = pointValues(dUdt, particles_, pCell_);
     }
     rhoF = pointValues(rho_, particles_, pCell_);
+    // Local surface tension at each particle (variable-sigma module)
+    const scalarList sigP
+    (
+        (stModel_ && stModel_->variableNormal())
+      ? scalarList(pointValues(stModel_->sigmaField(), particles_, pCell_))
+      : scalarList(np, sigma_)
+    );
 
     if (rhoPrev_.size() != np)
     {
@@ -1035,7 +1042,7 @@ void Foam::resolvedCoupling::addUnresolvedForces
             }
             thetaD_[k] = th;
             const scalar Fn =
-                -2*pi*R*sigma_*Foam::sin(phi)*Foam::sin(phi + th);
+                -2*pi*R*sigP[k]*Foam::sin(phi)*Foam::sin(phi + th);
             Fcap_[k] = Fn*nG[k];
             capPhi_[k] = phi;
         }
