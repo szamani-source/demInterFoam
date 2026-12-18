@@ -76,6 +76,39 @@ Foam::suspensionModel::suspensionModel
         cPatchTypes(alpha1)
     )
 {
+    crust_ = dict_.getOrDefault<bool>("crust", false);
+    cLock_ = dict_.getOrDefault<scalar>("cLock", 0.95);
+    dCrust_ = dict_.getOrDefault<scalar>("dCrust", 3e-6);
+    darcy_ = dict_.getOrDefault<bool>("darcy", true);
+    diffusionExponent_ = dict_.getOrDefault<scalar>("diffusionExponent", 1.5);
+    if (crust_)
+    {
+        IOobject sIO
+        (
+            "sCrust", mesh.time().timeName(), mesh,
+            IOobject::MUST_READ, IOobject::AUTO_WRITE
+        );
+        if (sIO.typeHeaderOk<volScalarField>(true))
+        {
+            sCrustPtr_.reset(new volScalarField(sIO, mesh));
+        }
+        else
+        {
+            sIO.readOpt(IOobject::NO_READ);
+            sCrustPtr_.reset
+            (
+                new volScalarField
+                (
+                    sIO, mesh, dimensionedScalar(dimless, Zero),
+                    cPatchTypes(alpha1)
+                )
+            );
+        }
+        Info<< "suspension: crust on, cLock " << cLock_ << " dCrust "
+            << dCrust_ << " darcy " << darcy_ << " diffusionExponent "
+            << diffusionExponent_ << endl;
+    }
+
     IOobject cIO
     (
         "cS", mesh.time().timeName(), mesh,
@@ -122,6 +155,11 @@ void Foam::suspensionModel::correct
     forAll(wet, celli)
     {
         wet[celli] = (max(a[celli], a0[celli]) > alphaMin_) ? 1 : 0;
+        // Crust cells: no solids in or out (filtered by the crust)
+        if (crust_ && sCrustPtr_()[celli] > 0)
+        {
+            wet[celli] = 0;
+        }
     }
     wet.correctBoundaryConditions();
     // Face mask: both sides wet (coupled faces through patchNeighbourField)
@@ -158,7 +196,8 @@ void Foam::suspensionModel::correct
     );
     alphaR.oldTime() = max(alpha1.oldTime(), dimensionedScalar(dimless, alphaMin_));
 
-    const scalar sOld = gSum(a0*cS_.oldTime().primitiveField()*V);
+    scalar sOld = gSum(a0*cS_.oldTime().primitiveField()*V);
+    if (crust_) sOld += gSum(sCrustPtr_().primitiveField()*V);
 
     const surfaceScalarField phiL("phiLS", alphaPhi*wetf);
     const vector u0dir = u0_;
@@ -236,6 +275,66 @@ void Foam::suspensionModel::correct
         );
         cEqn.solve();
     }
+    // Crust: lock packed cells at the surface or next to the crust, and
+    // deposit the solids of cells that dry out
+    label nLocked = 0;
+    if (crust_)
+    {
+        volScalarField& sC = sCrustPtr_.ref();
+        // Neighbour state on every face (coupled faces included)
+        volScalarField dryOrCrust
+        (
+            IOobject("dryOrCrust", mesh_.time().timeName(), mesh_),
+            mesh_, dimensionedScalar(dimless, Zero), cPatchTypes(alpha1)
+        );
+        forAll(dryOrCrust, celli)
+        {
+            dryOrCrust[celli] =
+                (a[celli] < 0.5 || sC[celli] > 0) ? 1 : 0;
+        }
+        dryOrCrust.correctBoundaryConditions();
+        boolList touches(mesh_.nCells(), false);
+        const labelUList& own = mesh_.owner();
+        const labelUList& nei = mesh_.neighbour();
+        forAll(own, facei)
+        {
+            if (dryOrCrust[nei[facei]] > 0.5) touches[own[facei]] = true;
+            if (dryOrCrust[own[facei]] > 0.5) touches[nei[facei]] = true;
+        }
+        forAll(dryOrCrust.boundaryField(), patchi)
+        {
+            const fvPatchScalarField& pd = dryOrCrust.boundaryField()[patchi];
+            if (!pd.coupled()) continue;
+            const scalarField dn(pd.patchNeighbourField());
+            const labelUList& fc = mesh_.boundary()[patchi].faceCells();
+            forAll(fc, i)
+            {
+                if (dn[i] > 0.5) touches[fc[i]] = true;
+            }
+        }
+        forAll(cS_, celli)
+        {
+            if (sC[celli] > 0) continue;
+            if
+            (
+                a[celli] >= 0.5 && cS_[celli] >= cLock_*cMax_
+             && touches[celli]
+            )
+            {
+                sC[celli] = a[celli]*cS_[celli];
+                cS_[celli] = 0;
+                ++nLocked;
+            }
+            else if (a[celli] < alphaMin_ && cS_[celli] > 0)
+            {
+                // Drying cell: its solids stay where they are
+                sC[celli] += max(a[celli], 0.0)*cS_[celli];
+            }
+        }
+        sC.correctBoundaryConditions();
+        reduce(nLocked, sumOp<label>());
+    }
+
     // Dry cells hold no solids
     forAll(cS_, celli)
     {
@@ -247,7 +346,14 @@ void Foam::suspensionModel::correct
     }
     cS_.correctBoundaryConditions();
 
-    const scalar sNew = gSum(a*cS_.primitiveField()*V);
+    scalar sNew = gSum(a*cS_.primitiveField()*V);
+    if (crust_)
+    {
+        const scalar sCr = gSum(sCrustPtr_().primitiveField()*V);
+        sNew += sCr;
+        Info<< "suspension: crust solids " << sCr << ", "
+            << nLocked << " cells locked this step" << endl;
+    }
     Info<< "suspension: solids volume " << sNew << " (old " << sOld
         << ")  max c " << gMax(cS_.primitiveField()) << endl;
 
@@ -267,12 +373,31 @@ void Foam::suspensionModel::correct
 Foam::tmp<Foam::fvVectorMatrix>
 Foam::suspensionModel::divExtraStress(volVectorField& U) const
 {
-    if (!viscosity_)
+    tmp<fvVectorMatrix> tM(new fvVectorMatrix(U, dimForce));
+    if (viscosity_)
     {
-        return tmp<fvVectorMatrix>::New(U, dimForce);
+        tM.ref() -= fvm::laplacian
+        (
+            fvc::interpolate(muExtra_), U, "laplacian(muSuspension,U)"
+        );
     }
-    return -fvm::laplacian
-    (
-        fvc::interpolate(muExtra_), U, "laplacian(muSuspension,U)"
-    );
+    if (crust_ && darcy_ && mesh_.foundObject<volScalarField>("mu"))
+    {
+        // Kozeny-Carman drag of the fixed crust
+        const volScalarField& mu = mesh_.lookupObject<volScalarField>("mu");
+        const volScalarField& sC = sCrustPtr_();
+        volScalarField::Internal beta
+        (
+            IOobject("crustDrag", mesh_.time().timeName(), mesh_),
+            mesh_, dimensionedScalar(dimDensity/dimTime, Zero)
+        );
+        forAll(beta, celli)
+        {
+            const scalar s = min(max(sC[celli], 0.0), 0.9);
+            beta[celli] =
+                180*mu[celli]*sqr(s)/(sqr(dCrust_)*pow3(1 - s));
+        }
+        tM.ref() += fvm::Sp(beta, U);
+    }
+    return tM;
 }

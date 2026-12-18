@@ -119,6 +119,7 @@ class particleCrust
     HashTable<label, labelPair, labelPair::hasher> jamCount_;
 
     scalar tLock_;
+    bool lockedAtStart_ = false;
     scalar RLock_;
     label nCalls_;
 

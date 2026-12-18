@@ -215,6 +215,10 @@ Foam::resolvedCoupling::resolvedCoupling
     conserveVolume_(dict_.getOrDefault<bool>("conserveLiquidVolume", true)),
     Vliq0_(-1),
     syncOldTime_(dict_.getOrDefault<bool>("syncOldTime", true)),
+    conserveFluidFraction_
+    (
+        dict_.getOrDefault<bool>("conserveLiquidVolumeFluidFraction", false)
+    ),
     stImplicit_(dict_.getOrDefault<scalar>("semiImplicitSurfaceTension", 0)),
     muForm_(dict_.getOrDefault<word>("muForm", "curvature")),
     shiftFaceFraction_(dict_.getOrDefault<bool>("shiftFaceFraction", false)),
@@ -1155,7 +1159,17 @@ void Foam::resolvedCoupling::extrapolateAlpha(volScalarField& alpha1)
 void Foam::resolvedCoupling::conserveLiquidVolume(volScalarField& alpha1)
 {
     const scalarField& lam = lambda_.primitiveField();
-    const scalarField& V = mesh_.V();
+    // Liquid volume per unit alpha: V, or alphac V with point particles
+    // (conserveLiquidVolumeFluidFraction): the evaporation sink and the
+    // reference volume count liquid as alpha alphac V, so measuring alpha V
+    // in crowded cells (alphac ~ 0.5) put back up to (1/alphac - 1) of the
+    // evaporated volume every step
+    const scalarField V
+    (
+        (conserveFluidFraction_ && unresolved_)
+      ? scalarField(mesh_.V()*alphac_.primitiveField())
+      : scalarField(mesh_.V())
+    );
     scalarField& a = alpha1.primitiveFieldRef();
 
     // Liquid leaving through the domain boundary during the previous step

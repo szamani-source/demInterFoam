@@ -1,4 +1,5 @@
 #include "interfaceEvaporation.H"
+#include "mathematicalConstants.H"
 #include "fvm.H"
 #include "fvc.H"
 
@@ -19,6 +20,8 @@ Foam::interfaceEvaporation::interfaceEvaporation
     // HardtWondra (smeared liquid sink in continuity, default) | sharp
     liquidSink(d.getOrDefault<word>("liquidSink", "HardtWondra")),
     smearSource(d.getOrDefault<bool>("smearSource", true)),
+    residualEvaporation(d.getOrDefault<bool>("residualEvaporation", false)),
+    residualAlphaMin(d.getOrDefault<scalar>("residualAlphaMin", 1e-6)),
     // Thermodynamic (ambient) pressure for the saturation mole fraction and
     // the diffusivity (low-Mach: local p transients must not enter)
     pAmbient(d.getOrDefault<scalar>("pAmbient", 1.01325e5)),
@@ -231,6 +234,63 @@ void Foam::interfaceEvaporation::correct
                 );
             }
             interfaceFace.boundaryFieldRef()[patchi][i] = 1;
+        }
+    }
+
+    // Isolated liquid fragments (residualEvaporation): a sub-cell drop of
+    // the cell's liquid volume, evaporating quasi-steadily into the gas of
+    // the same cell, mdot = 4 pi r rhoG D ln(1 + B) (Sh = 2), at most the
+    // fragment's mass per step; latent heat taken from the cell
+    if (residualEvaporation && evapActive)
+    {
+        const scalarField& a = alpha1.primitiveField();
+        boolList touchesLiquid(mesh.nCells(), false);
+        forAll(nei, facei)
+        {
+            const label o = own[facei], n = nei[facei];
+            if (a[n] > 0.5) touchesLiquid[o] = true;
+            if (a[o] > 0.5) touchesLiquid[n] = true;
+        }
+        forAll(mesh.boundary(), patchi)
+        {
+            const fvPatch& pp = mesh.boundary()[patchi];
+            if (!pp.coupled()) continue;
+            const scalarField aN
+            (
+                alpha1.boundaryField()[patchi].patchNeighbourField()
+            );
+            forAll(pp.faceCells(), i)
+            {
+                if (aN[i] > 0.5) touchesLiquid[pp.faceCells()[i]] = true;
+            }
+        }
+        const scalar dt = runTime.deltaTValue();
+        const scalar pi = constant::mathematical::pi;
+        forAll(a, celli)
+        {
+            if
+            (
+                a[celli] <= residualAlphaMin || a[celli] > 0.5
+             || touchesLiquid[celli]
+            )
+            {
+                continue;
+            }
+            const scalar Vl = a[celli]*V[celli];
+            const scalar r = Foam::cbrt(3*Vl/(4*pi));
+            const scalar Ti = T[celli];
+            const scalar Ys = evap.Ysat(Ti, pAmbient);
+            const scalar B = (Ys - Yv[celli])/max(1 - Ys, 1e-6);
+            if (B <= 0) continue;
+            scalar md =
+                4*pi*r*rho2[celli]*evap.D(Ti, pAmbient)*Foam::log(1 + B);
+            md = min(md, rho1[celli]*Vl/max(dt, VSMALL));
+            mDot[celli] += md/V[celli];
+            QL[celli] += (latentHeatActive ? md*evap.L(Ti) : 0)/V[celli];
+            alphaSink[celli] += md/(rho1[celli]*V[celli]);
+            mDot0G[celli] += md/V[celli];
+            YsMdG[celli] += Ys*md/V[celli];
+            TsMdG[celli] += Ti*md/V[celli];
         }
     }
 

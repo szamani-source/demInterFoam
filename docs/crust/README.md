@@ -35,6 +35,19 @@ criterion coverage; coverageLock 0.8; zLock 3; contactTol 0.02; nLockSteps 5;
 lockFraction 0.5; centre (0 0 0); diffusionExponent 1.5; writeInterval 10;
 ```
 
+Companion options (all default off; on in `mkcase.py crust=1` cases):
+
+```
+// constant/resolvedCouplingProperties: liquid-volume correction counts alpha*alphac*V (needed with point particles)
+conserveLiquidVolumeFluidFraction true;
+// constant/evaporationProperties: drain isolated cells with residualAlphaMin < alpha <= 0.5 (sub-cell droplet)
+residualEvaporation true; residualAlphaMin 1e-6;
+// constant/suspensionProperties: continuum crust (cells lock at c >= cLock*cMax next to dry or crust cells)
+crust true; cLock 0.95; dCrust 3e-6; darcy true; diffusionExponent 1.5;
+```
+
+Four-method comparison: `cases/dryingDrop/compare_crust.py out.png <dem> <cg> <mppic> <cont>`.
+
 ## Test 2 (50 um drop, 3 um silica, phi0 0.1, liquid rho/50, sigma 0.002, octant, explicit DEM)
 
 Cases: `cases/dryingDrop/mkcase.py <wbI> <case> dem 0.1 50 1 endTime=0.008 sigma=0.002`, then add
