@@ -44,6 +44,14 @@ Description
     periodicImages.H), so contacts across the periodic plane are found.
     A parcel never interacts with its own image (origProc/origId).
 
+    Symmetry planes (symmetryImages true, default false): parcels within
+    reach of a symmetryPlane patch are also referred as mirror images (each
+    combination of the planes, so octant corners get all 7 images), with
+    mirrored velocity and angular velocity. A parcel does interact with its
+    own image, so a symmetry plane acts on the particles exactly as the
+    missing half (or octant) of the domain would. Without it, symmetry
+    planes only stop parcel centres (particles can overlap their images).
+
     Limitations: one nearest wall contact per particle; rotational cyclics
     are not referred.
 
@@ -107,6 +115,7 @@ Description
 #include "triSurfaceSearch.H"
 #include "globalIndex.H"
 #include "cyclicPolyPatch.H"
+#include "symmetryPlanePolyPatch.H"
 #include "periodicImages.H"
 #include "volFields.H"
 #include "unitConversion.H"
@@ -156,7 +165,14 @@ class SphereContact
             label id;       // origId of the real parcel
             bool fixed;     // inactive parcel (locked in a crust)
             scalar a;       // liquid fraction at the parcel (liquidForces)
+            bool mirror = false;  // symmetry-plane image (may be its own)
         };
+
+        //- Symmetry-plane mirror images (symmetryImages)
+        bool symImages_ = false;
+        //- Reflections: every non-empty combination of the symmetry planes
+        //  (point on the plane, unit normal) applied in order
+        List<List<Pair<vector>>> reflections_;
 
         //- Liquid-phase short-range forces (liquidForces sub-dictionary)
         struct LiquidForces
@@ -202,6 +218,11 @@ class SphereContact
             for (const polyPatch& pp : mesh.boundaryMesh())
             {
                 if (isA<processorPolyPatch>(pp) || isA<cyclicPolyPatch>(pp))
+                {
+                    forAll(pp, i) pf.append(pp.start() + i);
+                    continue;
+                }
+                if (symImages_ && isA<symmetryPlanePolyPatch>(pp))
                 {
                     forAll(pp, i) pf.append(pp.start() + i);
                     continue;
@@ -274,10 +295,68 @@ class SphereContact
         //  processor or cyclic face: unshifted copies from the other
         //  processors, plus periodic images (all processors, this one
         //  included) shifted by each period combination (collective call)
+        //- Symmetry planes of the mesh (all processors) and their
+        //  combinations
+        void buildReflections()
+        {
+            reflections_.clear();
+            if (!symImages_) return;
+            const polyMesh& mesh = this->owner().mesh();
+            List<Pair<vector>> planes;
+            for (const polyPatch& pp : mesh.boundaryMesh())
+            {
+                if (!isA<symmetryPlanePolyPatch>(pp)) continue;
+                // Plane from the area-weighted patch normal and centre
+                // (the patch may be empty on this processor)
+                vector Sa(Zero), Ca(Zero);
+                scalar A = 0;
+                forAll(pp, i)
+                {
+                    Sa += pp.faceAreas()[i];
+                    Ca += mag(pp.faceAreas()[i])*pp.faceCentres()[i];
+                    A += mag(pp.faceAreas()[i]);
+                }
+                reduce(Sa, sumOp<vector>());
+                reduce(Ca, sumOp<vector>());
+                reduce(A, sumOp<scalar>());
+                if (A <= VSMALL) continue;
+                planes.append(Pair<vector>(Ca/A, Sa/mag(Sa)));
+            }
+            const label n = planes.size();
+            for (label mask = 1; mask < (1 << n); ++mask)
+            {
+                List<Pair<vector>> r;
+                for (label i = 0; i < n; ++i)
+                {
+                    if (mask & (1 << i)) r.append(planes[i]);
+                }
+                reflections_.append(r);
+            }
+            Info<< "sphereContact: symmetryImages with " << n
+                << " symmetry plane(s), " << reflections_.size()
+                << " image(s) per parcel" << endl;
+        }
+
+        //- Mirror a ghost through one combination of symmetry planes
+        static Ghost reflect(const Ghost& g, const List<Pair<vector>>& r)
+        {
+            Ghost m(g);
+            for (const Pair<vector>& pl : r)
+            {
+                const vector& n = pl.second();
+                m.x -= 2*((m.x - pl.first()) & n)*n;
+                m.U -= 2*(m.U & n)*n;
+                // angular velocity is a pseudovector: w' = -(R w)
+                m.w = -(m.w - 2*(m.w & n)*n);
+            }
+            m.mirror = true;
+            return m;
+        }
+
         std::vector<Ghost> gatherGhosts(const scalar reach) const
         {
             std::vector<Ghost> out;
-            if (!Pstream::parRun() && !periodic_.active())
+            if (!Pstream::parRun() && !periodic_.active() && !symImages_)
             {
                 return out;
             }
@@ -326,6 +405,10 @@ class SphereContact
                         Ghost gi(g);
                         gi.x += sh;
                         out.push_back(gi);
+                    }
+                    for (const List<Pair<vector>>& r : reflections_)
+                    {
+                        out.push_back(reflect(g, r));
                     }
                 }
             }
@@ -398,7 +481,11 @@ class SphereContact
                 for (const label b : cand)
                 {
                     const Ghost& g = gs[b];
-                    if (g.proc == p->origProc() && g.id == p->origId())
+                    if
+                    (
+                        !g.mirror
+                     && g.proc == p->origProc() && g.id == p->origId()
+                    )
                     {
                         continue;   // own periodic image
                     }
@@ -746,7 +833,13 @@ public:
     {
         const scalar le = Foam::log(max(e_, scalar(1e-6)));
         etaFactor_ = -le/Foam::sqrt(sqr(constant::mathematical::pi) + sqr(le));
+        symImages_ =
+            this->coeffDict().template getOrDefault<bool>
+            (
+                "symmetryImages", false
+            );
         readLiquidForces();
+        buildReflections();
         buildTree();
     }
 
@@ -764,6 +857,8 @@ public:
         nSub_(cm.nSub_),
         dampCo_(cm.dampCo_)
     {
+        symImages_ = cm.symImages_;
+        buildReflections();
         buildTree();
     }
 
