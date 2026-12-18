@@ -31,18 +31,24 @@ if "--ref" in args:
 
 
 def lastPositions(c, tMax=1e30):
-    txt = open(c + "/log.demInterFoam").read()
-    blocks = txt.split("\nTime = ")
-    for b in reversed(blocks):
-        try:
-            if float(b.split("\n")[0]) > tMax:
+    """Positions of the latest step at or before tMax over all
+    log.demInterFoam* files (restarts write log.demInterFoam.r<n>)."""
+    import glob
+    best = None
+    for f in glob.glob(c + "/log.demInterFoam*"):
+        for b in open(f).read().split("\nTime = ")[1:]:
+            try:
+                t = float(b.split("\n")[0])
+            except ValueError:
                 continue
-        except ValueError:
-            continue
-        xs = re.findall(r"resolvedCoupling: particle (\d+) x = \(([-0-9.e]+) ([-0-9.e]+) ([-0-9.e]+)\)", b)
-        if xs:
-            return float(b.split("\n")[0]), np.array([[float(v) for v in m[1:]] for m in xs])
-    raise SystemExit("no particle positions in " + c)
+            if t > tMax or (best and t <= best[0]):
+                continue
+            xs = re.findall(r"resolvedCoupling: particle (\d+) x = \(([-0-9.e]+) ([-0-9.e]+) ([-0-9.e]+)\)", b)
+            if xs:
+                best = (t, np.array([[float(v) for v in m[1:]] for m in xs]))
+    if best is None:
+        raise SystemExit("no particle positions in " + c)
+    return best
 
 
 def mirror(x):
