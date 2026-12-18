@@ -74,6 +74,30 @@ if (evapActive)
       + fvOptions(alphaRho2, Yv)
     );
     YEqn.setValues(pc.liquidCells, pc.liquidYs);
+
+    {
+        // Guard (crust, late drying): a gas sliver whose gas volume
+        // vanishes while alpha or alphac change gets a diagonal <= 0
+        // (ddt minus the continuity-error term), which stops the DILU
+        // preconditioner. Such cells keep their old value; normal cells
+        // are untouched (no change to any other result).
+        const scalarField Dg(YEqn.diag());
+        DynamicList<label> badY;
+        forAll(Dg, celli)
+        {
+            if (!(Dg[celli] > 0)) badY.append(celli);
+        }
+        if (returnReduceOr(badY.size()))
+        {
+            Info<< "YEqn: " << returnReduce(badY.size(), sumOp<label>())
+                << " cell(s) with non-positive diagonal kept at old Yv"
+                << endl;
+            const scalarField Yold(Yv.primitiveField(), badY);
+            // decoupled rows: any positive diagonal
+            for (const label celli : badY) YEqn.diag()[celli] = 1;
+            YEqn.setValues(badY, Yold);
+        }
+    }
     YEqn.relax();
     fvOptions.constrain(YEqn);
     YEqn.solve();
