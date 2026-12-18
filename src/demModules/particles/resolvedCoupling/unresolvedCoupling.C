@@ -1164,6 +1164,78 @@ void Foam::resolvedCoupling::addUnresolvedForces
         smoothVector(fc);
     }
     fCapF_.correctBoundaryConditions();
+
+    if (crust_)
+    {
+        updateCrust();
+    }
+}
+
+
+void Foam::resolvedCoupling::updateCrust()
+{
+    // Global particle lists (identical on every processor: particles_ is
+    // all-gathered and capPhi_ comes from the reduced interface search), so
+    // every processor takes the same lock decisions without communication
+    const label np = particles_.size();
+    labelList procId(np), id(np);
+    List<point> x(np);
+    scalarList d(np), solids(np, Zero);
+    boolList atSurface(np, false), locked(np, false);
+    forAll(particles_, k)
+    {
+        procId[k] = particles_[k].procId;
+        id[k] = particles_[k].id;
+        x[k] = particles_[k].x;
+        d[k] = particles_[k].d;
+        locked[k] = particles_[k].locked;
+        atSurface[k] = (k < capPhi_.size() && capPhi_[k] >= 0);
+    }
+    if (crust_->criterion() == "solidsFraction")
+    {
+        // Kernel solids fraction around each particle
+        forAll(particles_, k)
+        {
+            if (k >= kCells_.size()) continue;
+            forAll(kCells_[k], i)
+            {
+                solids[k] += kWeights_[k][i]*(1 - alphac_[kCells_[k][i]]);
+            }
+        }
+        Pstream::listReduce(solids, sumOp<scalar>());
+    }
+
+    const boolList was(locked);
+    const label nNew =
+        crust_->update(procId, id, x, d, atSurface, solids, periodic_, locked);
+
+    if (nNew > 0)
+    {
+        // Make the local parcels of the newly locked particles inactive
+        for (auto& p : cloud_)
+        {
+            const auto iter = forceIndex_.cfind(key(p.origProc(), p.origId()));
+            if (!iter.good()) continue;
+            const label k = iter.val();
+            if (locked[k] && !was[k])
+            {
+                p.active(false);
+                p.U() = Zero;
+                p.angularMomentum() = Zero;
+            }
+        }
+        forAll(particles_, k)
+        {
+            particles_[k].locked = locked[k];
+            if (locked[k]) particles_[k].U = Zero;
+        }
+        Info<< "Crust: " << nNew << " particles locked" << endl;
+    }
+
+    if (alphaPtr_)
+    {
+        crust_->write(x, d, locked, *alphaPtr_, alphac_);
+    }
 }
 
 

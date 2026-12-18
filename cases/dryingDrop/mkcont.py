@@ -6,7 +6,9 @@ liquid, concentrated by evaporation and held below cMax by a packing
 diffusivity. No settling (u0 = 0, still drop).
 
 Usage: mkcont.py <particle case from mkcase.py> <out> [cMax=0.6] [D0=1e-9]
-       [beta=3] [viscosity=true] [muCap=1e3]"""
+       [beta=3] [viscosity=true] [muCap=1e3] [crust=0|1]
+crust=1: continuum crust (locking) option of the suspension module; any
+point-particle crust file of the source case is removed either way."""
 import json, os, re, shutil, sys
 src, out = sys.argv[1], sys.argv[2]
 opt = dict(a.split("=", 1) for a in sys.argv[3:])
@@ -28,6 +30,9 @@ def sub(rel, pat, rep):
         raise SystemExit("no match for %s in %s" % (pat, rel))
     open(p, "w").write(s2)
 
+pc = os.path.join(out, "constant/crustProperties")
+if os.path.exists(pc):
+    os.remove(pc)
 rc = open(os.path.join(src, "constant/resolvedCouplingProperties")).read()
 rc = rc.split("// Point particles")[0] + "unresolved false;\ncapillaryDtCoeff 1;\n"
 open(os.path.join(out, "constant/resolvedCouplingProperties"), "w").write(rc)
@@ -37,7 +42,9 @@ open(os.path.join(out, "constant/suspensionProperties"), "w").write(
     "cMax %s;\nc0 %g;\nu0 (0 0 0);\nnRZ 4.48;\nD0 %s;\nbeta %s;\npackEps 0.01;\n"
     "viscosity %s;\nmuCap %s;\n"
     % (opt.get("cMax", "0.6"), P["phi0"], opt.get("D0", "1e-9"), opt.get("beta", "3"),
-       visc, opt.get("muCap", "1e3")))
+       visc, opt.get("muCap", "1e3"))
+    + ("crust true;\ncLock 0.95;\ndCrust %g;\ndarcy true;\ndiffusionExponent 1.5;\n" % P["dP"]
+       if opt.get("crust", "0") == "1" else ""))
 sub("system/fvSchemes", r"(divSchemes\s*\{)",
     r"\1\n    div(phiLS,cS) Gauss upwind;\n    div(phiSettle,cS) Gauss upwind;")
 sub("system/fvSchemes", r"(laplacianSchemes\s*\{)",

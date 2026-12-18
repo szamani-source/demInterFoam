@@ -108,6 +108,7 @@ class SphereContact
             scalar m;
             label proc;     // origProc of the real parcel
             label id;       // origId of the real parcel
+            bool fixed;     // inactive parcel (locked in a crust)
         };
 
     // Private Member Functions
@@ -223,11 +224,12 @@ class SphereContact
                 mine.append(om.x()); mine.append(om.y()); mine.append(om.z());
                 mine.append(p.d()); mine.append(p.mass());
                 mine.append(scalar(p.origProc())); mine.append(scalar(p.origId()));
+                mine.append(p.active() ? 0 : 1);
             }
             List<scalarList> all(Pstream::nProcs());
             all[Pstream::myProcNo()] = mine;
             Pstream::allGatherList(all);
-            const label nS = 13;
+            const label nS = 14;
             forAll(all, proci)
             {
                 const scalarList& l = all[proci];
@@ -241,6 +243,7 @@ class SphereContact
                     g.m = l[j+10];
                     g.proc = label(std::lround(l[j+11]));
                     g.id = label(std::lround(l[j+12]));
+                    g.fixed = (l[j+13] > 0.5);
                     if (proci != Pstream::myProcNo())
                     {
                         out.push_back(g);
@@ -513,6 +516,7 @@ public:
 
         for (const auto& p : this->owner())
         {
+            if (!p.active()) continue;
             mMin = min(mMin, p.mass());
         }
 
@@ -527,6 +531,7 @@ public:
         for (const auto* p1 : ps)
         {
             if (possible) break;
+            if (!p1->active()) continue;
             const scalar R1 = 0.5*p1->d();
             const scalar reach1 = mag(p1->U())*dt + 0.1*R1;
             if (nearestWall(p1->position(), sqr(R1 + reach1)).hit())
@@ -543,6 +548,7 @@ public:
                 ps, 2*uMax*dt + 0.1*dMax,
                 [&](const auto& p1, const auto& p2)
                 {
+                    if (!p1.active() && !p2.active()) return;
                     const scalar reach =
                         (mag(p1.U()) + mag(p2.U()))*dt + 0.1*0.5*p1.d();
                     if
@@ -570,7 +576,10 @@ public:
             forGhostPairs
             (
                 cps, gs, extra,
-                [&](const auto&, const Ghost&) { possible = true; }
+                [&](const auto& p, const Ghost& g)
+                {
+                    if (p.active() || !g.fixed) possible = true;
+                }
             );
         }
 
@@ -615,13 +624,18 @@ public:
                 {
                     return;
                 }
+                // Inactive parcels (locked in a crust) are fixed bodies
+                const bool fix1 = !p1.active(), fix2 = !p2.active();
+                if (fix1 && fix2) return;
                 const vector n(dx/dist);
                 const scalar m1 = p1.mass(), m2 = p2.mass();
+                const scalar mEff =
+                    fix1 ? m2 : (fix2 ? m1 : m1*m2/(m1 + m2));
                 vector F1, T1, T2;
                 contact
                 (
                     n, overlap, R1, R2, p1.U(), p2.U(),
-                    p1.omega(), p2.omega(), m1*m2/(m1 + m2), F1, T1, T2
+                    p1.omega(), p2.omega(), mEff, F1, T1, T2
                 );
                 p1.f() += F1;
                 p2.f() -= F1;
@@ -651,13 +665,16 @@ public:
                     {
                         return;
                     }
+                    if (!p1.active() && g.fixed) return;
                     const vector n(dx/dist);
                     const scalar m1 = p1.mass(), m2 = g.m;
+                    const scalar mEff =
+                        !p1.active() ? m2 : (g.fixed ? m1 : m1*m2/(m1 + m2));
                     vector F1, T1, T2;
                     contact
                     (
                         n, overlap, R1, R2, p1.U(), g.U,
-                        p1.omega(), g.w, m1*m2/(m1 + m2), F1, T1, T2
+                        p1.omega(), g.w, mEff, F1, T1, T2
                     );
                     p1.f() += F1;
                     p1.torque() += T1;
@@ -692,6 +709,18 @@ public:
                 T1 = ((R*n) ^ (F1 - (F1 & n)*n));
                 p.f() += F1;
                 p.torque() += T1;
+            }
+        }
+
+        // Inactive parcels (locked in a crust) do not move
+        for (auto& p : cloud)
+        {
+            if (!p.active())
+            {
+                p.f() = Zero;
+                p.torque() = Zero;
+                p.U() = Zero;
+                p.angularMomentum() = Zero;
             }
         }
     }

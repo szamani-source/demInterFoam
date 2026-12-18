@@ -43,6 +43,24 @@ if (evapActive)
     if (epsFormY)
     {
         rhoDf *= alphacf;
+        // Crust module: vapour diffusion through the pores of a dry crust,
+        // rho D eps^n (n = 1.5: Bruggeman tortuosity); n = 1 (default) is
+        // the fluid-fraction form above
+        const particleCrust* crustPtr = coupling.crust();
+        if (crustPtr && crustPtr->diffusionExponent() != 1)
+        {
+            rhoDf *= pow(alphacf, crustPtr->diffusionExponent() - 1);
+        }
+    }
+
+    if (suspPtr && suspPtr->crustActive())
+    {
+        // Continuum crust: vapour diffusion through its pores
+        rhoDf *= pow
+        (
+            fvc::interpolate(1 - suspPtr->sCrust()),
+            suspPtr->crustDiffusionExponent()
+        );
     }
 
     fvScalarMatrix YEqn

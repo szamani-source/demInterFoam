@@ -37,6 +37,12 @@ public:
     scalar smearCutoff;
     word liquidSink;
     bool smearSource;
+    //- Evaporate isolated liquid fragments: cells with
+    //  residualAlphaMin < alpha <= 0.5 and no liquid (alpha > 0.5) face
+    //  neighbour have no interface face, so the face model never dries
+    //  them (default false: unchanged)
+    bool residualEvaporation;
+    scalar residualAlphaMin;
     scalar pAmbient;
     //- Rate of change of the liquid volume by phase change [m3/s]
     //  (-sum mDot V/rho_l, updated by correct()); solvers pass it to the
