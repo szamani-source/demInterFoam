@@ -17,7 +17,8 @@
         alphacTimeScale relaxation restarts when it changes) and the fluid
         fraction itself (read from the written alphac field: it is the old
         time level of d(alphac)/dt in the continuity source),
-      - with forcingMemory, the stored IB force density fIB.
+      - with forcingMemory, the stored IB force density fIB,
+      - with virtualMassCoeff, the previous particle velocities.
 
     Without them a restart changed resolved results slightly (DESIGN.md).
     They are written to <time>/uniform/resolvedCouplingState at every write
@@ -136,6 +137,26 @@ void Foam::resolvedCoupling::writeState() const
     state.add("gPdynPrev", gPdynPrev_);
     state.add("Fother", Fother_);
 
+    // Virtual-mass stabilisation: previous velocities, keyed
+    {
+        labelList vp(vmU0_.size()), vi(vmU0_.size());
+        List<vector> vu(vmU0_.size()), vw(vmU0_.size(), Zero);
+        label i = 0;
+        forAllConstIters(vmU0_, iter)
+        {
+            vp[i] = iter.key().first();
+            vi[i] = iter.key().second();
+            vu[i] = iter.val();
+            const auto w = vmW0_.cfind(iter.key());
+            if (w.good()) vw[i] = w.val();
+            ++i;
+        }
+        state.add("vmProcId", vp);
+        state.add("vmId", vi);
+        state.add("vmU0", vu);
+        state.add("vmW0", vw);
+    }
+
     state.regIOobject::writeObject
     (
         IOstreamOption(IOstreamOption::ASCII),
@@ -221,6 +242,19 @@ void Foam::resolvedCoupling::readState()
     gPprev_ = state.get<List<vector>>("gPprev");
     gPdynPrev_ = state.get<List<vector>>("gPdynPrev");
     Fother_ = state.get<List<vector>>("Fother");
+
+    if (state.found("vmU0"))
+    {
+        const labelList vp(state.get<labelList>("vmProcId"));
+        const labelList vi(state.get<labelList>("vmId"));
+        const List<vector> vu(state.get<List<vector>>("vmU0"));
+        const List<vector> vw(state.get<List<vector>>("vmW0"));
+        forAll(vp, i)
+        {
+            vmU0_.set(key(vp[i], vi[i]), vu[i]);
+            vmW0_.set(key(vp[i], vi[i]), vw[i]);
+        }
+    }
 
     // Fluid fraction: continue from the written field. It is the old-time
     // value of the first step after the restart (continuity source

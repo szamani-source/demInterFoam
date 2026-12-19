@@ -167,6 +167,22 @@ private:
 
     //- Do not integrate particle rotation (test option)
     bool lockRotation_;
+
+    //- Virtual-mass stabilisation for light resolved particles (Schwarz,
+    //  Kempe and Froehlich 2015, J. Comput. Phys. 281): both sides of the
+    //  particle equation get Cv rho_f V dU/dt, implicit on the left and
+    //  lagged (previous step) on the right,
+    //    (m + Cv rho_f V)(U^n+1 - U^n)/dt = F + Cv rho_f V (U^n - U^n-1)/dt,
+    //  and likewise for the rotation. Explicit direct forcing is unstable
+    //  below a density ratio of about 1.2 (ten Cate E4: 1.17) without it.
+    //  virtualMassCoeff Cv (default 0 = off; Schwarz et al. use 1)
+    scalar virtualMassCv_;
+
+    //- Velocity and angular velocity of each resolved particle at the
+    //  previous step (virtual-mass stabilisation), keyed by
+    //  (origProc, origId)
+    HashTable<vector, labelPair, labelPair::hasher> vmU0_;
+    HashTable<vector, labelPair, labelPair::hasher> vmW0_;
     bool debugIB_;
 
     //- Sharp forcing: cells with lambda >= this are forced fully (0: off)

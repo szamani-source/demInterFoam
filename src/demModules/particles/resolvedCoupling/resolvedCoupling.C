@@ -156,6 +156,7 @@ Foam::resolvedCoupling::resolvedCoupling
     fixedParticles_(dict_.getOrDefault<bool>("fixedParticles", false)),
     prescribedU_(dict_.getOrDefault<vector>("prescribedVelocity", Zero)),
     lockRotation_(dict_.getOrDefault<bool>("lockRotation", false)),
+    virtualMassCv_(dict_.getOrDefault<scalar>("virtualMassCoeff", 0)),
     debugIB_(dict_.getOrDefault<bool>("debugIB", false)),
     forcingThreshold_(dict_.getOrDefault<scalar>("forcingThreshold", 0)),
     forcingReconstruct_(dict_.getOrDefault<bool>("forcingReconstruct", true)),
@@ -480,6 +481,11 @@ Foam::resolvedCoupling::resolvedCoupling
         << ", extrapolation = " << extrapolationModel_
         << ", curvature = " << curvatureModel_
         << ", projection = " << project_ << nl << endl;
+    if (virtualMassCv_ > 0)
+    {
+        Info<< "resolvedCoupling: virtual-mass stabilisation, Cv = "
+            << virtualMassCv_ << endl;
+    }
 
     // Crust / locking module (milestone M1): constant/crustProperties
     if (particleCrust::present(mesh_))
@@ -713,6 +719,46 @@ void Foam::resolvedCoupling::moveParticles()
                 p.U() =
                     (me*p.U() + frac*dt*(F + beta*p.U()))
                    /(me + frac*dt*beta);
+            }
+            else if (virtualMassCv_ > 0 && iter.good()
+                  && iter.val() < wResolved_.size()
+                  && wResolved_[iter.val()] > 0)
+            {
+                // Virtual-mass stabilisation (resolved particles): mass
+                // m + mv on the left, mv times the previous acceleration
+                // on the right; rotation with the same density ratio
+                const labelPair kk(p.origProc(), p.origId());
+                const scalar rhoF =
+                    (p.cell() >= 0) ? rho_[p.cell()] : p.rho();
+                const scalar Vp =
+                    constant::mathematical::pi/6*pow3(p.d())*p.nParticle();
+                const scalar mv =
+                    wResolved_[iter.val()]*virtualMassCv_*rhoF*Vp;
+                const auto u0 = vmU0_.cfind(kk);
+                const vector Un(p.U());
+                const vector aPrev
+                (
+                    u0.good() ? vector((Un - u0.val())/max(dt, VSMALL))
+                              : vector(Zero)
+                );
+                p.U() += frac*dt*(F + mv*aPrev)/(m + ma + mv);
+                vmU0_.set(kk, Un);
+                if (!lockRotation_)
+                {
+                    const scalar c = mv/max(m, VSMALL);
+                    const vector Wn(p.omega());
+                    const auto w0 = vmW0_.cfind(kk);
+                    // dL = I dw; I c (w^n - w^n-1)/dt added on the right
+                    const scalar I = 0.1*p.mass()*sqr(p.d());
+                    const vector dLexp
+                    (
+                        w0.good() ? vector(c*I*(Wn - w0.val())) : vector(Zero)
+                    );
+                    p.angularMomentum() +=
+                        (frac*dt*T/p.nParticle() + frac*dLexp)/(1 + c);
+                    vmW0_.set(kk, Wn);
+                }
+                continue;
             }
             else
             {
