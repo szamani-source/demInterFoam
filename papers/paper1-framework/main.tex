@@ -1,0 +1,182 @@
+\documentclass[preprint,12pt]{elsarticle}
+\input{../common/macros.tex}
+\journal{Computer Physics Communications}
+
+\begin{document}
+\begin{frontmatter}
+\title{A unified resolved/unresolved CFD-DEM-VOF framework with interface-aware particle coupling in OpenFOAM.\\ Part 1: formulation, parallel consistency and verification}
+
+\author[1]{\gap{author names}\corref{cor1}}
+\cortext[cor1]{Corresponding author. \gap{affiliation, address, e-mail, co-authors}}
+\address[1]{\gap{affiliation}}
+
+\begin{abstract}
+Particles that meet a liquid--gas interface range from much smaller to much larger than the computational cell, often in the same process: spray drying, flotation, wet granulation and water entry. Existing coupled codes treat either particles resolved by an immersed boundary or point particles, and rarely keep capillary physics at the particle in both regimes. We present demInterFoam, an OpenFOAM v2606 solver family in which each particle is switched between a resolved immersed-boundary representation ($d/h \ge 5$) and an unresolved kernel representation ($d/h<5$) inside one geometric volume-of-fluid (VOF) solver, with paraboloid curvature, a potential-form surface force, PLIC face fractions and a contact-line force kept on both sides of the switch. A probe-based surface force removes the 1.8-fold drag over-prediction of the forcing-sum force for moving spheres. Every Eulerian and Lagrangian operation is made consistent across processor, cyclic and processor-cyclic boundaries; serial and parallel results agree to \SI{4e-6}{m/s} in velocity, and two defects in OpenFOAM v2606 are documented. The framework is verified on a fixed sphere, a settling sphere, a sphere entering water compared with a body-fitted moving-mesh reference (fall speed within 1--4\%), and a bubbling column. For particle numbers that cannot be resolved, four representations in the same solver (explicit DEM, coarse-grained DEM, MP-PIC and a continuum model) are compared on hindered settling of \SI{3}{\micro m} silica and on bed formation against experiments, with costs spanning \SI{6}{h} to under \SI{1}{s}.
+\end{abstract}
+
+\begin{keyword}
+CFD-DEM \sep volume of fluid \sep immersed boundary \sep capillary force \sep OpenFOAM \sep coarse graining
+\end{keyword}
+\end{frontmatter}
+
+%======================================================================
+\section{Introduction}
+Solid particles at liquid--gas interfaces govern spray drying, flotation, wet granulation and the entry of bodies into water. Their size relative to any affordable mesh spans decades: a \SI{5}{mm} sphere entering a pool can be resolved by tens of cells, whereas the \SIrange{1}{5}{\micro m} primary particles inside a \SI{50}{\micro m} spray droplet are smaller than the cells that resolve the droplet surface. A useful code therefore has to treat both, and has to keep the interface physics at the particle (wetting, capillary force, surface tension) in both representations.
+
+Resolved three-phase CFD-DEM is well developed. Washino and co-workers combined immersed boundaries with VOF-type interface capturing for wet granulation \cite{Washino2011,Washino2013,Washino2023}; Fujita et al.\ introduced the immersed free surface model for capillary interactions \cite{Fujita2015}; and Xia and Kamlah extended the open CFDEM resolved solver to free surfaces with evaporation \cite{XiaKamlah2023}. These codes resolve particles only. Unresolved VOF-DEM has been used for free-surface granular flows \cite{Jing2016,Pozzetti2018}, but without capillary forces on the particles. Hybrid schemes that switch between resolved, semi-resolved and unresolved coupling by the particle-to-cell size ratio have appeared for single-phase flows \cite{Kuruneru2019,Xie2023,Wang2019}; Lai et al.\ recently added VOF to such a hybrid in OpenFOAM \cite{Lai2026}, with a continuum surface force for the liquid--gas interface but no capillary or contact-line force acting on particles.
+
+This paper presents a framework that closes that gap, and documents what it took to make it give the same answer in serial and in parallel. Its contributions are:
+\begin{enumerate}
+\item one VOF solver in which each particle is resolved or unresolved by its size ratio, with the same interface treatment (paraboloid curvature, potential surface force, PLIC face fraction, contact-line and sub-cell capillary forces) on both sides of the switch (\cref{sec:formulation});
+\item a probe-based surface force for moving resolved spheres, blended with the forcing sum by particle Reynolds number (\cref{sec:resolved});
+\item rules and tests that make every operation consistent across processor, cyclic and processor-cyclic boundaries, including two defects found in OpenFOAM v2606 (\cref{sec:parallel});
+\item verification against a body-fitted moving-mesh reference for water entry, and against settling and bubbling-column cases (\cref{sec:verification});
+\item a comparison, in the same solver, of explicit DEM, coarse-grained DEM, MP-PIC and a continuum model for micron particles in a liquid, against settling experiments (\cref{sec:crowded}).
+\end{enumerate}
+Part 2 adds heat transfer, interface evaporation, Marangoni stress and particle-scale heat and liquid forces; Part 3 applies the framework to shell formation in drying suspension droplets.
+\gap{decide whether Part 2/3 forward references are allowed by the journal}
+
+%======================================================================
+\section{Formulation}\label{sec:formulation}
+\subsection{Two-phase flow}
+The liquid and gas are incompressible and immiscible, with volume fraction $\alpha$ transported geometrically by isoAdvector \cite{Roenby2016} and reconstructed by PLIC (plicRDF, in our periodic-safe copy, \cref{sec:parallel}). Momentum is solved for the mixture with the PIMPLE algorithm in OpenFOAM v2606 \cite{OpenFOAMv2606}:
+\begin{equation}
+\frac{\partial \rho\vect u}{\partial t} + \nabla\cdot(\rho\vect u\vect u) = -\nabla p_{rgh} - \vect g\cdot\vect x\,\nabla\rho + \nabla\cdot\vect\tau + \vect f_\sigma + \vect f_p ,
+\end{equation}
+where $\vect f_\sigma$ is the surface-tension force and $\vect f_p$ the particle reaction force. A compressible core with two thermodynamic phases shares all particle and interface modules (Part 2).
+\gap{full equation set with fluid fraction $\varepsilon$ for the unresolved branch; continuity-based source $S_u$}
+
+\subsection{Interface treatment}
+Curvature is obtained by fitting a paraboloid to the PLIC interface centres in a point-neighbour stencil, skipping cells with $\alpha$ outside $[0.01, 0.99]$ and boundary faces on symmetry planes and walls (which are copies, not interface points). The surface force is applied either in CSF form \cite{Brackbill1992} or in a potential form, in which $p_{rgh}$ absorbs $\sigma\kappa\alpha$; the potential form removes air-side spurious currents on coarse meshes, CSF is used on fine meshes where the potential form amplifies air velocities. Face fractions for the density flux come from the PLIC reconstruction. On a static drop the spurious velocity is \SI{1.4e-4}{m/s} against \SI{0.61}{m/s} with stock curvature.
+\gap{static-drop and Laplace-pressure figure vs resolution for both force forms; state which form is used in which test}
+
+\subsection{Particle dynamics}
+Particles are spheres advanced by a DEM written inside OpenFOAM's Lagrangian library (sphereContact: Hertz/spring--dashpot normal force, Coulomb friction, rolling resistance), with contact sub-steps inside each fluid step. Contacts are found across processor and periodic boundaries through referred and image particles.
+\gap{contact law equations and parameters; sub-step criterion}
+
+\subsection{Resolved coupling}\label{sec:resolved}
+For $d/h\ge5$ the particle is an immersed boundary. Direct forcing with Fadlun-type linear reconstruction \cite{Fadlun2000} enforces the rigid-body velocity in cut cells; volume-fraction forcing over-predicted the drag of a fixed sphere by 1.43 at Re 1000 and $d/h=10$, and fully-covered-cell forcing gave 0.52 at Re 0.07, while reconstruction gives 1.00 at $d/h=20$ and 1.10 at Re 0.07, $d/h=5$ (\cref{tab:fixed}).
+
+The force on the particle can be taken as the sum of the forcing over its cells plus the rate of change of the interior momentum. For a sphere moving through the grid this sum over-predicts the drag by a factor 1.8 (\SI{0.3}{m/s} in water, $d/h=10$). We therefore sample pressure and wall shear on Fibonacci points 1.5 and 2.5 cells outside the surface and extrapolate them to it (probe force, after \cite{Balaras2004,YangBalaras2006}); the probe force uses only physical fluid. The probe force is 0.98 of the body-fitted drag for the moving sphere but 0.78 for Stokes flow at $d/h=5$, where the forcing sum is accurate (1.02). The default blends the two by particle Reynolds number, log-linearly between $Re_p=10$ and 100.
+
+Wetting is imposed by extrapolating $\alpha$ into the particle so that the interface meets the surface at the contact angle $\theta$, and a contact-line force $\sigma\oint \vect t\,dl$ acts on the particle.
+\gap{contact-angle accuracy: floating-sphere immersion depth vs theory at d/h 10 and 20 (DESIGN.md reports only 30\% of the capillary effect at d/h 10 in the first implementation; current state not documented)}
+
+\begin{table}[t]\centering
+\caption{Fixed-sphere drag, ratio of immersed-boundary to body-fitted drag.}\label{tab:fixed}
+\begin{tabular}{lccc}\toprule
+Forcing & Re 1000, $d/h$ 10 & Re 1000, $d/h$ 20 & Re 0.07, $d/h$ 5\\\midrule
+Volume fraction & 1.43 & -- & 0.67--0.77\\
+Fully covered cells only & 0.95 & -- & 0.52\\
+Linear reconstruction (default) & 1.34 & 1.00 & 1.10\\\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Unresolved coupling}
+For $d/h<5$ the particle is a point. Its volume and reaction force are spread with a kernel of width $w=\max(3h,3d)$, processor- and periodic-safe. The fluid sees a fluid fraction $\varepsilon$; the continuity source is written from the change of $\varepsilon$ so that the particle displaces fluid exactly. Drag follows Di Felice \cite{DiFelice1994} with a Stokes floor at vanishing slip (without it the drag of micron particles vanished below the Reynolds-number floor), integrated implicitly (backward Euler in the particle, partial elimination in the fluid). The pressure force uses the physical pressure gradient $\nabla p - \vect f_\sigma$; without that correction the potential surface force produced a wall-normal pressure gradient that pinned light beads to walls in the bubbling column. A particle cut by the interface feels a sub-cell capillary force from a flat meniscus at the contact angle and the buoyancy of its submerged cap.
+\gap{equations of the sub-cell capillary force and its check (receding-surface capture test: particle rides at 1.298 um vs R cos 30 = 1.299 um)}
+
+\subsection{Switch between regimes}
+The regime is chosen per particle at $d/h=5$.
+\gap{does a particle ever change regime during a run (refinement, shrinking)? If yes, show conservation across the switch; compare the sharp switch with the three-tier scheme of Lai et al. (resolved above 8, semi-resolved 1/3-8)}
+
+%======================================================================
+\section{Parallel and periodic consistency}\label{sec:parallel}
+Every operation that reads a neighbour (face, point or cell stencil) must give the same answer on an internal face, a processor face, a cyclic face and a processor-cyclic face. \Cref{tab:tools} lists the tools used. The audit covered slip-cell growth, $\alpha$ extrapolation into particles, liquid-volume correction, direct-forcing probes, probe surface force, curvature fitting (wall mirror, periodic images), interface normal correction, capillary-potential smoothing, face fractions, solid face transport, kernel spreading and the unresolved interface search.
+
+\begin{table}[t]\centering
+\caption{Tools for boundary-consistent stencils in OpenFOAM.}\label{tab:tools}
+\begin{tabular}{p{0.45\textwidth}p{0.45\textwidth}}\toprule
+Need & Tool\\\midrule
+Face-neighbour cell value on a coupled face & \texttt{patchNeighbourField}; \texttt{syncTools::swapBoundaryCellList}\\
+Point-neighbour stencil (curvature fit, smoothing) & \texttt{zoneDistribute} + minimum-image periodic shift\\
+Point sums & \texttt{syncTools::syncPointList}\\
+Samples owned by another processor & gather, interpolate on the owner, reduce\\\bottomrule
+\end{tabular}
+\end{table}
+
+Two defects of OpenFOAM v2606 were found. (i) plicRDF shifts neighbours only across cyclic patches, not across processor-cyclic patches (a periodic plane split between processors), giving velocity errors of \SI{0.1}{m/s}; our copy uses the minimum image. (ii) decomposePar writes owner-side values into processor-cyclic patch values, which the solver used on the first step (6\% error in $\nabla p_{rgh}$ next to the plane); all coupled patches are re-evaluated after start-up.
+
+The test suite places a particle in the middle of a processor, on a processor boundary and on a periodic plane, in serial and on two processors (\cref{tab:parallel}). Before the audit, two spheres passed through each other across a periodic plane (minimum distance \SI{0.205}{mm} for \SI{2}{mm} spheres) and a resolved sphere on the plane lost half its solid volume.
+
+\begin{table}[t]\centering
+\caption{Serial (S) vs parallel (P) results with the particle at a cell centre or on a periodic plane.}\label{tab:parallel}
+\begin{tabular}{lcccc}\toprule
+Case & centre S & centre P & plane S & plane P\\\midrule
+Unresolved, $z(0.05\,\mathrm{s})$ [mm] & 10.718 & 10.718 & 10.718 & 10.718\\
+Resolved, $z(0.05\,\mathrm{s})$ [mm] & 2.774 & 2.775 & 2.773 & 2.774\\
+Free surface, $z(0.02\,\mathrm{s})$ [mm] & 10.972 & 11.003 & 10.976 & 10.974\\\bottomrule
+\end{tabular}
+\end{table}
+After 10 steps of the half-immersed sphere, the largest serial--parallel difference anywhere is $3\times10^{-7}$ in $\alpha$, \SI{4e-6}{m/s} in velocity and \SI{5e-4}{Pa} in $p_{rgh}$ with the sphere on a split periodic plane.
+\gap{also cite the 3-processor and 4-slab checks; one figure of field differences S vs P}
+
+%======================================================================
+\section{Verification}\label{sec:verification}
+\subsection{Settling sphere}
+Resolved settling against ten Cate et al.\ case E4 \cite{tenCate2002} (\cref{fig:tencate}).
+\gap{update with current solver version; the design note gave 0.121--0.122 m/s at d/h 6 and 9 vs 0.128 unbounded, wall effect not separated}
+\begin{figure}[t]\centering\includegraphics[width=0.7\textwidth]{figures/tenCate_E4.png}
+\caption{Settling sphere, case E4 of ten Cate et al.\ \cite{tenCate2002}.}\label{fig:tencate}\end{figure}
+
+Unresolved settling and a \SI{2}{m/s} entry match the single-particle Di Felice ODE within 1\%.
+\gap{figure for unresolved settling vs ODE}
+
+\subsection{Water entry: body-fitted vs resolved vs unresolved}
+A \SI{5}{mm} glass sphere ($\rho_p=\SI{2500}{kg/m^3}$) enters water at \SI{0.3}{m/s}. The reference is an axisymmetric body-fitted moving-mesh interFoam case with six-degree-of-freedom motion. The resolved case uses $d/h=10$; the unresolved case $d/h=2$. Without the contact-line force (absent from the body-fitted model) the resolved fall speed is within 1--4\% of the body-fitted one to \SI{20}{ms}; with it the sphere falls about 10\% faster. Resolved and unresolved speeds agree within 2\% beyond \SI{6}{mm} depth and within 8\% at 1--\SI{4}{mm} (\cref{fig:entry}). The unresolved water barely moves (maximum \SI{2}{mm/s}) because the reaction force is spread over a kernel of three diameters.
+\begin{figure}[t]\centering
+\includegraphics[width=0.48\textwidth]{figures/fall_speed_resolved_vs_unresolved.png}\hfill
+\includegraphics[width=0.48\textwidth]{figures/water_entry_blender_t30ms.png}
+\caption{Sphere entering water at \SI{0.3}{m/s}: fall speed vs depth (left) and the three models at \SI{30}{ms} (right).}\label{fig:entry}\end{figure}
+\gap{cavity regime: at 2 m/s the resolved hydrophilic sphere forms a cavity, which experiments \cite{Duez2007} do not show below about 7 m/s; needs dynamic contact angle or finer contact-line resolution, or must be stated as a limitation}
+
+\subsection{Bubbling column}
+Twenty light (\SI{100}{kg/m^3}) and twenty steel \SI{2}{mm} beads in a bubbled water column, unresolved at $d/h=1$, swap places: mean heights cross at \SI{0.20}{s}, steel rests on the bottom by \SI{0.35}{s} and all light beads float by \SI{1.67}{s} (\cref{fig:column}).
+\begin{figure}[t]\centering
+\includegraphics[width=0.48\textwidth]{figures/particle_heights.png}\hfill
+\includegraphics[width=0.48\textwidth]{figures/final_frame_t2s.png}
+\caption{Bubbling column: mean bead heights (left), state at \SI{2}{s} (right).}\label{fig:column}\end{figure}
+\gap{no reference data for this case: it is a demonstration, not a validation; consider an experimental particle-laden column instead}
+
+%======================================================================
+\section{Crowded particles: four representations in one solver}\label{sec:crowded}
+When particles are too many to track individually, the same solver offers (i) explicit DEM, (ii) coarse-grained DEM with ratio $l$ \cite{SakaiKoshizuka2009}, (iii) MP-PIC with a particle-pressure packing stress \cite{AndrewsORourke1996,Snider2001}, and (iv) a continuum suspension model (Kynch \cite{Kynch1952}). All share the fluid solver and the unresolved coupling.
+
+\subsection{Hindered settling}
+\SI{3}{\micro m} silica settles in water at solids fractions 0.01--0.3. Explicit DEM gives $u/u_0=0.97, 0.61, 0.35, 0.19$, inside the experimental band of Brzinski and Durian \cite{Brzinski2018} (Richardson--Zaki exponent 4.48--5.6 \cite{RichardsonZaki1954}); coarse-grained DEM ($l=2$) gives 0.38 and 0.21 at 0.2 and 0.3, at the fast edge (\cref{fig:hs}).
+\begin{figure}[t]\centering\includegraphics[width=0.6\textwidth]{figures/hindered_settling.png}
+\caption{Hindered settling of \SI{3}{\micro m} silica.}\label{fig:hs}\end{figure}
+\gap{MP-PIC and continuum points on this figure; error bars / run-to-run spread}
+
+\subsection{Bed formation}
+From $\phi_0=0.2$ under 1000 g in a \SI{150}{\micro m} column, all methods form a bed whose top ends at \SI{54}{\micro m} (\cref{tab:bed}). Bed packing is 0.57 (DEM), 0.58 (CG-DEM), 0.63 (MP-PIC, set by its close-packing parameter) and 0.60 (continuum), against a measured random loose packing of 0.55--0.60.
+\begin{table}[t]\centering
+\caption{Bed formation: accuracy and cost.}\label{tab:bed}
+\begin{tabular}{lccc}\toprule
+Method & bed packing & settling time [ms] & CPU time\\\midrule
+Explicit DEM & 0.57 & \gap{DEM settling time} & 6.1 h\\
+Coarse-grained DEM ($l=2$) & 0.58 & 46 & 62 min\\
+MP-PIC & 0.63 & 43 & 35 min\\
+Continuum (Kynch) & 0.60 & 45--58 & $<$1 s (1D), 13--18 s (3D)\\
+Measured (random loose packing) & 0.55--0.60 & -- & --\\\bottomrule
+\end{tabular}
+\end{table}
+\gap{MP-PIC over-packs as in Verma and Padding \cite{VermaPadding2020}; test a Srivastava-Sundaresan frictional stress; check CG scaling vs Sakai-Koshizuka \cite{deMunck2023}}
+\gap{why 1000 g and 150 um: justify the acceleration and show it does not change packing}
+
+%======================================================================
+\section{Performance}
+\gap{strong scaling 1--32 cores for one resolved and one unresolved case; cost per particle and per cell; memory leak of plicRDF in parallel (about 100 MB per step) and the workaround}
+
+\section{Limitations}
+The unresolved model cannot move the surrounding liquid for a single large particle on a coarse mesh (kernel spreading). The cavity threshold in water entry needs dynamic contact-line physics. Restarts change resolved results slightly because some coupling state is not written. \gap{fix restart state or document}
+
+\section{Conclusions}
+\gap{write after results are final}
+
+\section*{Code availability}
+\gap{repository URL, licence (GPLv3 as an OpenFOAM derivative), archived version DOI, release tag}
+
+\bibliographystyle{elsarticle-num}
+\bibliography{../common/refs}
+\end{document}

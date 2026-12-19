@@ -1,0 +1,9 @@
+% Shared macros for the demInterFoam paper series
+\usepackage{amsmath,amssymb,graphicx,booktabs,siunitx,xcolor,hyperref}
+\usepackage[capitalise]{cleveref}
+% \gap{...} marks a missing result, number or check found while drafting.
+% Every \gap is collected in GAPS.md; set \showgapsfalse to hide them.
+\newif\ifshowgaps \showgapstrue
+\newcommand{\gap}[1]{\ifshowgaps{\color{red}\textbf{[GAP: #1]}}\fi}
+\newcommand{\note}[1]{\ifshowgaps{\color{blue}\textit{[Note: #1]}}\fi}
+\newcommand{\vect}[1]{\boldsymbol{#1}}

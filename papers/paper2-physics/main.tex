@@ -1,0 +1,103 @@
+\documentclass[preprint,12pt]{elsarticle}
+\input{../common/macros.tex}
+\journal{International Journal of Heat and Mass Transfer}
+
+\begin{document}
+\begin{frontmatter}
+\title{A unified resolved/unresolved CFD-DEM-VOF framework.\\ Part 2: heat transfer, interface evaporation, Marangoni stress and particle-scale physics}
+\author[1]{\gap{author names}}
+\address[1]{\gap{affiliation}}
+
+\begin{abstract}
+Drying of particle-laden drops couples heat conduction in three phases, evaporation at a moving interface, surface-tension gradients and forces between micron particles in a liquid. We add these physics to the CFD-DEM-VOF framework of Part 1 as modules that are switched on by case dictionaries and shared by an incompressible and a compressible fluid core. The energy equation is written in conservative $\rho c_p T$ form with phase-wise heat-capacity fluxes; the stock OpenFOAM form puts 4.1 times too much heat into water at a water--air contact. Evaporation uses a one-field vapour formulation with a smeared Hardt--Wondra source. Variable surface tension $\sigma(T,c)$ keeps the paraboloid curvature and potential force of Part 1 and adds a Marangoni stress. Point particles carry a lumped temperature with a conduction history term; resolved particles are a third phase of the energy equation. Lubrication, van der Waals, double-layer, liquid-bridge and Brownian forces act inside the DEM sub-steps. Each module is verified against an exact or classical solution: Stefan tube within 0.002\%, $d^2$ law within 0.6\% at 8 cells per radius, wet-bulb temperature within 0.3 K, Sherwood number 3.40--3.45 against 3.26--3.58 from correlations, thermocapillary two-layer flow within 0.4\% at 64 cells, particle heating within 3\% of exact conduction and Brownian diffusion within 3\% of Stokes--Einstein. Serial and parallel results agree to $10^{-6}$ relative or better.
+\end{abstract}
+\begin{keyword} evaporation \sep volume of fluid \sep Marangoni \sep CFD-DEM \sep droplet heating \sep OpenFOAM \end{keyword}
+\end{frontmatter}
+
+\section{Introduction}
+Interface-resolved evaporation in VOF is established for particle-free drops \cite{HardtWondra2008,Scapin2020,Saufi2019}, and variable-surface-tension flows have dedicated VOF benchmarks \cite{Seric2018}. Particle-laden drops are mostly modelled in one dimension \cite{Handscomb2009,Bhattacharjee2024}; the only resolved VOF-IB study with evaporation \cite{XiaKamlah2023} did not validate the evaporation and used a liquid density scaled by 0.01. This paper verifies, module by module, the physics needed to simulate a drying suspension drop in a hot gas stream, and shows that each module keeps the parallel consistency of Part 1.
+\gap{tighten the novelty claim: which of these modules is new vs re-implemented? Likely new: heat history term for point particles in two-way coupled VOF; particle forces inside DEM sub-steps with drag (contactDrag); sigma(T) with paraboloid + potential force}
+
+\section{Module architecture}
+Two fluid cores (incompressible demInterFoam with constant phase densities, compressible with two \texttt{rhoThermo} phases and an air--vapour mixture) link the same module library. Each capability is switched on by its own dictionary; with no dictionary present the solver is bit-identical to the validated solver of Part 1.
+\gap{module table as a figure}
+
+\section{Heat transfer}
+\begin{equation}
+\frac{\partial (\rho c_p T)}{\partial t}+\nabla\cdot(\rho c_p\phi\, T)=\nabla\cdot(\kappa_f\nabla T)+\alpha_g\frac{Dp}{Dt}-L\dot m+Q_p ,
+\end{equation}
+with $\rho c_p=\sum_i\alpha_i\rho_i c_{p,i}$, the heat-capacity flux built from the phase-wise isoAdvector fluxes, and harmonic conductivity in cut cells and on faces. Two-layer conduction: heat into water within 0.01\% of the exact solution, against 4.1 times too much with the stock form (\cref{fig:heat}). A \SI{50}{\micro m} drop in \SI{400}{K} air heats within \SI{0.03}{K} of a 1D spherical reference over a \SI{70}{K} rise at 5 cells per radius.
+\begin{figure}[t]\centering
+\includegraphics[width=0.48\textwidth]{figures/T1_two_layer_conduction.png}\hfill
+\includegraphics[width=0.48\textwidth]{figures/T2_drop_heating.png}
+\caption{Two-layer conduction (left) and drop heating (right).}\label{fig:heat}\end{figure}
+
+\section{Interface evaporation}
+One vapour mass fraction $Y_v$ is solved in both phases; liquid cells hold the saturation value $Y_s(T_i)$ (IAPWS saturation pressure). Across liquid/gas faces the flux is $j=\rho_g D (Y_s-Y_v)/(\theta|\vect d|)$ and $\dot m=j/(1-Y_s)$, coupled implicitly. The volumetric dilatation is smeared over about one cell into pure gas and pure liquid cells \cite{HardtWondra2008}. \Cref{tab:evap} collects the benchmarks.
+\begin{table}[t]\centering\caption{Evaporation benchmarks.}\label{tab:evap}
+\begin{tabular}{p{0.3\textwidth}p{0.3\textwidth}p{0.3\textwidth}}\toprule
+Test & Reference & Result\\\midrule
+Stefan tube & $\rho D/L\,\ln[(1-Y_\infty)/(1-Y_s)]$ & $-0.002\%$ (incompr.), $-0.006\%$ (compr.)\\
+Isothermal drop, $B=0.43$ & 1D ALE & $+1.2\%$ (5 cells/R), $+0.6\%$ (8)\\
+\SI{50}{\micro m} drop, \SI{150}{\celsius} dry air & wet bulb \SI{36.36}{\celsius} & \SI{36.10}{\celsius} at 30 ms, still rising\\
+Drop held in 5 m/s, \SI{150}{\celsius} & Sh 3.58 \cite{RanzMarshall1952} / 3.26 \cite{Abramzon1989} & 3.40--3.45\\
+Drop in a moving frame & Schiller--Naumann + Basset & $-7\%$ (5 cells/R), $-1.1\%$ (8)\\
+Static drop & 0 & \SI{1.4e-4}{m/s}\\
+Lamb $n=2$ oscillation & Lamb & period 0.5\%, damping 0.88 at 12 cells/R\\\bottomrule
+\end{tabular}\end{table}
+\gap{run the wet-bulb case to steady state; mesh convergence of the convective Sh}
+\begin{figure}[t]\centering
+\includegraphics[width=0.32\textwidth]{figures/M1_stefan_tube.png}\hfill
+\includegraphics[width=0.32\textwidth]{figures/M2_d2_law.png}\hfill
+\includegraphics[width=0.32\textwidth]{figures/M3_wet_bulb.png}
+\caption{Stefan tube, $d^2$ law and wet-bulb temperature.}\label{fig:evap}\end{figure}
+\begin{figure}[t]\centering
+\includegraphics[width=0.48\textwidth]{figures/M5_stream_vs_correlations.png}\hfill
+\includegraphics[width=0.48\textwidth]{figures/F1_moving_frame.png}
+\caption{Drop in a hot stream: Sherwood number vs correlations (left); drop in a moving frame (right).}\label{fig:stream}\end{figure}
+
+\section{Variable surface tension and Marangoni stress}
+$\sigma(T,c)$ (constant, linear or IAPWS water) enters the normal force through the paraboloid curvature and potential form of Part 1 with the local $\sigma$; the tangential Marangoni stress $\nabla_s\sigma\,|\nabla\alpha|$ is computed at cell centres and interpolated to faces (a face form left a normal-force error at the $\sigma$ kink and did not converge). Thermocapillary flow in two layers against the exact Stokes solution: surface speed error $-8.8$, $-2.1$ and $-0.4\%$ at 16, 32 and 64 cells; $-5.7\%$ with unequal fluids; the compressible core agrees with the incompressible one to \SI{1e-7}{m/s} (\cref{fig:marangoni}).
+
+For a \SI{50}{\micro m} water drop held in air at \SI{423}{K} and \SI{1}{m/s} (real properties, 10 cells per radius), Marangoni stress halves the rearward surface sweep from 9.8 to \SI{5.2}{mm/s} and reduces the front--rear temperature difference from 0.31 to \SI{0.22}{K}. It weakens but does not reverse the shear-driven surface flow, which matches the Hadamard estimate of about \SI{9}{mm/s}.
+\begin{figure}[t]\centering
+\includegraphics[width=0.48\textwidth]{figures/benchmark_two_layers.png}\hfill
+\includegraphics[width=0.48\textwidth]{figures/fine_drop_marangoni_on_off.png}
+\caption{Two-layer thermocapillary benchmark (left); hot-stream drop with Marangoni stress on and off (right).}\label{fig:marangoni}\end{figure}
+\gap{surface-temperature noise: cell-scale 0.2-0.3 K rms at 5 cells/R, 4x lower at 10; state the resolution needed for Marangoni-driven results; fine-drop result is a single resolution}
+
+\section{Particle temperature}
+Point particles: $m c_p\,dT_p/dt=Q$, with $Q=hA(T_f-T_p)$ plus the history integral of exact conduction around a sphere (Laplace-space kernel $4\pi kR(1+R\sqrt{s/\alpha})$), integrated implicitly with the fluid and exactly energy-conserving. The quasi-steady law alone is 41\% off at $t\sim\tau$; with the history term the error is 10\% at $d/h=2$ and 3\% at $d/h=4$ \gap{confirm which d/h hp20/hp40 correspond to}. Heat is exchanged with the particle's own cell when it is smaller than the cell; using the drag kernel made a drying drop dry 30\% too fast by bridging hot gas and liquid. Resolved particles are a third phase in the energy equation: within 9\% of exact conduction at $d/h=8$ (\cref{fig:pheat}).
+\begin{figure}[t]\centering\includegraphics[width=0.6\textwidth]{figures/particle_heating.png}
+\caption{Particle heating against exact conduction.}\label{fig:pheat}\end{figure}
+
+\section{Liquid-phase particle forces}
+Lubrication (normal and tangential squeeze film), van der Waals with separate liquid and gas Hamaker constants, constant-potential double layer (Derjaguin), pendular liquid bridges and a Brownian force consistent with the local drag act inside the DEM sub-steps. Drag is integrated in the same sub-steps (\texttt{contactDrag}); otherwise a \SI{3}{\micro m} particle with a \SI{1}{\micro s} response time moves ballistically under contact forces within a fluid step. \Cref{tab:forces} and \cref{fig:forces} summarise the checks.
+\begin{table}[t]\centering\caption{Particle-force verification.}\label{tab:forces}
+\begin{tabular}{p{0.45\textwidth}p{0.45\textwidth}}\toprule
+Test & Result\\\midrule
+vdW pair, \SI{3}{\micro m}, 20 nm gap & contact at 1.88 ms vs 1.98 ms overdamped reference\\
+DLVO pair (10 nm, 50 mV) & repelled, follows the overdamped reference\\
+Settling onto a wall with lubrication & time-step independent; within about 15\% of Stokes + lubrication\\
+Brownian, 300 \SI{1}{\micro m} particles & $D=1.01$--$1.03\times$ Stokes--Einstein\\\bottomrule
+\end{tabular}\end{table}
+\begin{figure}[t]\centering
+\includegraphics[width=0.32\textwidth]{figures/pair_vdw_dlvo.png}\hfill
+\includegraphics[width=0.32\textwidth]{figures/lubrication_wall.png}\hfill
+\includegraphics[width=0.32\textwidth]{figures/brownian_msd.png}
+\caption{Pair forces, wall lubrication and Brownian mean-square displacement.}\label{fig:forces}\end{figure}
+\gap{liquid-bridge verification (Rabinovich force vs separation, rupture distance) is missing}
+\gap{the 15\% lubrication discrepancy needs explaining}
+
+\section{Parallel consistency}
+Evaporating film on processor-cyclic, preserved cyclic and four processors: $\alpha$ within $8\times10^{-7}$, $T$ within \SI{2e-6}{K}. A drop cut by a processor boundary evaporates within 0.02\% of serial. One hundred \SI{3}{\micro m} particles with every particle module on, three processors crossing processor, processor-cyclic and wall patches: positions within \SI{0.9}{nm}, temperatures within \SI{3e-5}{K} (\cref{fig:par}).
+\begin{figure}[t]\centering\includegraphics[width=0.6\textwidth]{figures/P1_serial_vs_parallel.png}
+\caption{Serial vs parallel, evaporating film.}\label{fig:par}\end{figure}
+\gap{cost: parallel lubrication was about 40x slower (global ghost exchange); needs a neighbour-only exchange before production}
+
+\section{Conclusions}
+\gap{write after results are final}
+
+\bibliographystyle{elsarticle-num}
+\bibliography{../common/refs}
+\end{document}

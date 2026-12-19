@@ -1,0 +1,78 @@
+\documentclass[preprint,12pt]{elsarticle}
+\input{../common/macros.tex}
+\journal{Chemical Engineering Science}
+
+\begin{document}
+\begin{frontmatter}
+\title{A unified resolved/unresolved CFD-DEM-VOF framework.\\ Part 3: shell formation in a drying suspension droplet, compared across four particle methods}
+\author[1]{\gap{author names}}
+\address[1]{\gap{affiliation}}
+
+\begin{abstract}
+In spray drying, a droplet of suspension shrinks until the particles that collect at its receding surface jam into a crust; the time and radius at which this happens set the size, density and shape of the dried grain. We simulate a \SI{50}{\micro m} water droplet carrying \SI{3}{\micro m} silica particles in air at \SI{150}{\celsius} with the coupled CFD-DEM-VOF framework of Parts 1 and 2, adding a crust/locking model in which a jammed skin of particles locks and the liquid recedes into its pores. Explicit DEM, coarse-grained DEM, MP-PIC and a continuum suspension model are run on the same drop. All give the same drying curve before locking, but only explicit DEM forms a skin: it locks at \SI{2.59}{ms} into a hollow shell between 0.43 and 0.68 initial radii, whose mid-shell packing (0.56--0.58) equals random packing. Coarse-grained DEM and MP-PIC with seven parcels lock only when the liquid has shrunk onto them; the continuum model locks cell by cell into a shell that is too thick and too porous at this resolution. In a hot gas stream the shear sweeps the skin rearward and the shell is 1.29 times denser at the equator than for a uniform shell; Marangoni stress halves the rearward surface sweep but does not reverse it. \gap{update with real-property, 10 cells/R and experimental results}
+\end{abstract}
+\begin{keyword} spray drying \sep suspension droplet \sep shell formation \sep CFD-DEM \sep MP-PIC \sep coarse graining \end{keyword}
+\end{frontmatter}
+
+\section{Introduction}
+The morphology of spray-dried particles (dense, hollow, buckled) is commonly organised by the Peclet number of the solids and the time at which a shell forms \cite{Vehring2008,Tsapis2005}. Most models of drying suspension droplets are one-dimensional: a shell is switched on when the surface solids fraction reaches a critical value \cite{Handscomb2009,Bhattacharjee2024}, and validation rests on drying curves of colloidal silica droplets \cite{NesicVodnik1991}. Particle-scale simulations exist for drying films and sessile drops \cite{Fujita2015,Tatsumi2022,XiaKamlah2023}. The closest study to ours, Breinlinger et al.\ \cite{Breinlinger2015}, simulated a drying granule with VOF and DEM in OpenFOAM and found packing controlled by the ratio of wet cohesion to capillary force, but had to switch off the drag and pressure forces on the particles because of spurious currents.
+
+We keep all fluid forces, resolve the interface with the methods of Part 1, and ask two questions: which particle method (explicit DEM, coarse-grained DEM, MP-PIC, continuum) reproduces shell formation, and how a gas stream and Marangoni stress make the shell non-uniform.
+
+\section{Model}
+\subsection{Flow, heat, evaporation and particles}
+As in Parts 1 and 2: incompressible VOF with paraboloid curvature and potential surface force, energy and one-field vapour equations, point particles with Di Felice drag and Stokes floor, sub-cell capillary force, particle heat with history, lubrication, van der Waals, double-layer, liquid-bridge and Brownian forces inside the DEM sub-steps.
+\subsection{Crust and locking}
+Particles cut by the surface form the skin. When the skin coverage exceeds 0.8 for five steps, surface particles in contact lock, and the lock spreads through the contact network to particles with at least three contacts. Locked particles are fixed; the VOF interface then recedes into the porous shell, and vapour diffuses through the pores with an effective diffusivity $\rho D\varepsilon^n$. A continuum variant locks cells where the solids concentration reaches 0.95 of close packing.
+\gap{justify coverage 0.8 and zLock 3 from literature or show sensitivity (a stricter lock raised mid-shell packing to 0.66)}
+\subsection{Case}
+\SI{50}{\micro m} water droplet, 58 silica particles of \SI{3}{\micro m} in the octant (initial solids fraction 0.1), air at \SI{150}{\celsius}, 5 cells per radius. To make runs affordable the liquid density is divided by 50 and the surface tension set to \SI{0.002}{N/m}; diffusivity and gas conductivity are scaled together.
+\gap{state Peclet and capillary numbers before and after scaling, and show they are preserved (Tatsumi et al. and Xia and Kamlah use similar accelerations); or rerun at real properties (milestone M3)}
+\gap{octant symmetry: rerun with symmetryImages on (30\% of particles overlapped their mirror images in earlier runs)}
+
+\section{Results}
+\subsection{Four methods on the same drop}
+Before locking, all four methods give the same drying curve (\cref{fig:four}). \Cref{tab:four} compares the crusts.
+\begin{table}[t]\centering\caption{Crust from four particle methods.}\label{tab:four}
+\begin{tabular}{lccccc}\toprule
+Method & $t_\mathrm{lock}$ [ms] & outer/$R_0$ & inner/$R_0$ & porosity & dry [ms]\\\midrule
+Explicit DEM (58 particles) & 2.59 & 0.68 & 0.43 & 0.58 & 3.66\\
+Coarse-grained DEM, $l=2$ (7 parcels) & 3.80 & 0.51 & 0.25 & 0.51 & 4.31\\
+MP-PIC (7 parcels) & 3.76 & 0.52 & 0.22 & 0.55 & 4.39\\
+Continuum & 2.96 & $\sim$0.8 & $\sim$0.5 & $\sim$0.65 & 4.92\\\bottomrule
+\end{tabular}\end{table}
+\begin{figure}[t]\centering\includegraphics[width=0.85\textwidth]{figures/test2_four_methods.png}
+\caption{Drying and crust formation with four particle methods.}\label{fig:four}\end{figure}
+Seven coarse-grained parcels cannot form a skin; they lock only when the liquid has shrunk onto them, near the shell-model radius of 0.51--0.52 $R_0$. The continuum model locks cell by cell from \SI{2.2}{ms}; 80\% of the solids end in a shell at 0.5--0.8 $R_0$, one to two cells thick.
+\gap{coarse-grained DEM and MP-PIC need many more parcels (l close to 1) for a fair test; cost per method on this case}
+
+\subsection{Structure of the crust}
+Explicit DEM jams a skin at 0.68 $R_0$, earlier than the fully packed sphere of the shell model (0.55 $R_0$), and the grain dries as a hollow shell (\cref{fig:crust}). The crust measure reports packing 0.42--0.44, but a two-particle-thick shell cut from a random packing scores only 0.39--0.40 on the same measure; the mid-shell packing is 0.56--0.58, i.e.\ random packing (\cref{fig:packing}). Thicker shells (two to 2.5 times the solids) give mid-shell packing 0.61--0.64. Particle heat and liquid forces change the packing only from 0.42 to 0.44 and the lock time by under \SI{0.1}{ms}; 8 instead of 5 cells per radius changes the packing by 0.02.
+\begin{figure}[t]\centering\includegraphics[width=0.85\textwidth]{figures/test2_crust_formation.png}
+\caption{Crust formation in the drying droplet (explicit DEM).}\label{fig:crust}\end{figure}
+\begin{figure}[t]\centering\includegraphics[width=0.7\textwidth]{figures/shell_packing.png}
+\caption{Crust measure vs random-packing reference of the same thickness, and mid-shell packing.}\label{fig:packing}\end{figure}
+\gap{shell thickness ratio T/R 0.35 vs Tsapis 0.28 $\pm$ 0.14: need the matching Peclet number and a proper comparison}
+\gap{sweep contact angle and adhesion to test the cohesion/capillary-force ratio of Breinlinger et al.}
+
+\subsection{Drop in a hot stream}
+With the droplet held in air at \SI{423}{K} and \SI{1}{m/s}, the gas shear sweeps the surface rearward; by \SI{2.2}{ms}, 108 of 116 particles are in the rear half. The locked shell is 1.29 times the uniform density at the equator, 0.62 at the front cap and 0.79 at the rear cap, and is flattened at the rear (\cref{fig:stream}). For real properties at 10 cells per radius, Marangoni stress halves the rearward surface sweep (9.8 to \SI{5.2}{mm/s}) but the sweep remains about 30 times faster than the surface recession, so the rearward bias should survive.
+\begin{figure}[t]\centering
+\includegraphics[width=0.48\textwidth]{figures/stream_shell_marangoni_off.png}\hfill
+\includegraphics[width=0.48\textwidth]{figures/shell_sweep_on_off.png}
+\caption{Shell in a hot stream without Marangoni stress (left); surface sweep with and without Marangoni stress (right).}\label{fig:stream}\end{figure}
+\gap{10 cells/R shell runs with Marangoni on/off (running 19 Dec) replace the 5 cells/R stream result; report shell thickness vs polar angle and mid-shell packing}
+\gap{last ~1 ms of the held-drop run unreliable (holding acceleration 3e5 m/s2): moving-frame alternative?}
+
+\subsection{Comparison with experiments}
+\gap{Nesic and Vodnik silica droplets (101 and 178 C): drying curve and temperature; Archer et al.\ levitated colloidal droplets: particle density vs Peclet. No experimental comparison yet; this is the main missing piece}
+
+\section{Which method where}
+\gap{accuracy vs cost map over Peclet number and particle count, combining Part 1 settling results with this drop}
+
+\section{Conclusions}
+\gap{write after results are final}
+
+\bibliographystyle{elsarticle-num}
+\bibliography{../common/refs}
+\end{document}
