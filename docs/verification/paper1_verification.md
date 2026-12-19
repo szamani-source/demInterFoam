@@ -90,7 +90,22 @@ moves the result further towards the experiments. Figure: `fig_entry_cavity_dh20
 
 ## 7. Ten Cate E4
 
-RESULT_TENCATE
+ten Cate et al. (2002) E4: 15 mm nylon sphere (1120 kg/m3) in silicone oil (960 kg/m3, 0.058 Pa s), 100 x 100 x
+160 mm box, released 120 mm above the bottom, Re 32. Case `cases/tenCate`, 4 processors. The density ratio 1.17 needs
+`virtualMassCoeff 1`: with the defaults alone the run blows up near t = 0.12 s (velocity spike in a cut cell; not
+cured by nForcingIter 1, forceMethod sum or residual inertia).
+
+| d/h | cells | u_max (m/s) | vs experiment 0.1222 m/s |
+|---|---|---|---|
+| 6 | 40 x 40 x 64 | 0.1089 | -10.9 % |
+| 9 | 60 x 60 x 96 | 0.1172 | -4.1 % |
+| 12 | 80 x 80 x 128 | 0.1161 | -5.0 % (run stopped at 1.12 s, after the peak) |
+
+d/h 9 and 12 agree within 1 %, so the result is mesh-converged about 4-5 % below the measured u_max. The old v0.1
+result (0.121 at d/h 6 and 9) used volume-fraction forcing, which under-predicts drag (fixed-sphere test 0.67-0.77
+at low Re) and happened to compensate. The present Fadlun reconstruction over-predicts drag at coarse d/h (1.10 at
+d/h 5, low Re), which explains the d/h 6 value. The remaining 4-5 % is not explained yet; candidates are the
+sum/probe force blending at Re 32 (blend weight 0.5) and the probe distance in cells. Figure: `fig_tencate`.
 
 ## 8. Strong scaling
 

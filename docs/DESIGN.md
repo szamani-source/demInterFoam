@@ -59,7 +59,7 @@ error found in the baseline. Interface force models: capillary, added-mass impul
 ## Status after the first implementation (13 Dec 2026)
 - `code/demInterFoam` compiles against v2606 and runs (serial tested). Coupling class: `resolvedCoupling`. DEM contact: `sphereContact`, a
   collision model with no cell-based lists. OpenFOAM's PairCollision interaction lists did not finish building in 10 min on a 346k-cell mesh with a 15 mm particle.
-- Settling sphere (ten Cate E4, Re 32): 0.121–0.122 m/s at d/h = 6 and 9 (mesh-independent), versus u∞ = 0.128 m/s in unbounded fluid.
+- Settling sphere (ten Cate E4, Re 32, v0.6.0 with virtualMassCoeff 1): u_max 0.109/0.117/0.116 m/s at d/h 6/9/12 vs 0.122 measured (see docs/verification/paper1_verification.md).
   The box walls (d/D = 0.15) should account for most of the difference.
 - Floating sphere at g = 0: displacement has the right sign for theta = 60/90/120 deg (−0.33 / 0 / +0.40 mm), but theory is −R cos(theta) = ∓1.25 mm.
   At d/h = 10 the capillary effect is only ~30% of what it should be, so the contact-angle model is too weak or under-resolved. A d/h = 20 check was started.
