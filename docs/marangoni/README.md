@@ -180,6 +180,50 @@ Run `dd/st3_on`: the same setup as `st1_off`, with `marangoniNetForce remove`. T
 * Not conclusive: at 5 cells per radius the F-scaled particle case cannot separate a sweep
   reduction of the size measured in the fine drop (about half) from this unsteadiness.
 
+### Particle shell at 10 cells per radius, Marangoni on vs off (v0.5.2)
+
+Runs `dd/p10_off` and `dd/p10_on1`: test 2 drop held in the hot stream (quarter domain, 1 m/s,
+423 K, F = 50, sigma 0.002 N/m, 116 particles of 3 um per quarter = 464 in the drop, crust module on),
+10 cells per radius, 2 cores each, to 4 ms (dry). The on run uses the real dsigma/dT
+(`sigmaTScale 1`) with the net Marangoni force removed. Figure `shell_polar_on_off.png`/`.pdf`
+(`cases/marangoni/shell_polar.py`), data `shell_polar_on_off.json`.
+
+**Why sigmaTScale 1.** A first on run with `sigmaTScale 50` (dsigma/dT x F, as at 5 cells per radius)
+tore a liquid jet off the drop at 1.42 ms. With the F-scaled sigma (0.002 instead of 0.072 N/m),
+x50 makes the Marangoni stress relative to the capillary pressure about 4 dT (dT in K) instead
+of the real 0.002 dT, 1800 times too strong. With `sigmaTScale 1` the Marangoni and shear surface
+flows keep their real ratio, and both are slowed relative to the F-times-faster recession
+by the same factor. `mkcase.py marangoni=1` now writes `sigmaTScale 1` (option `sigmaTScale=`).
+
+Shell after drying (polar angle theta from the upstream pole; 30-degree bins, full drop by symmetry):
+
+| | off | on |
+|---|---|---|
+| lock time | 2.51 ms | 2.58 ms |
+| coverage, front cap 0-30 deg (1 = uniform) | 0.26 (8 of 31 expected) | 0.39 (12 of 31) |
+| coverage, equator 60-120 deg | 1.10-1.14 | 1.07-1.14 |
+| coverage, rear cap 150-180 deg | 0.90 | 0.90 |
+| thickness / d, front cap / equator / rear cap | 1.1 / 2.1-2.3 / 2.0 | 1.1 / 2.2-2.4 / 1.9 |
+| outer radius / R0, equator / rear cap (rear flattening) | 0.67 / 0.58 | 0.65-0.67 / 0.56 |
+| mid-shell packing (peak of radial profile) | 0.56 | 0.55 |
+| crust packing (10/90 percentile shell) | 0.41 | 0.42 |
+
+* Both shells have the same shape: a nearly bare upstream pole (one particle layer, a quarter to
+  a third of uniform coverage), particles gathered at the equator, and a flattened rear.
+  This is the gas-shear sweep. It empties the front cap from about 1.5 ms on in both runs (panel f).
+* Every on/off difference is within the sampling noise of single particles (coverage
+  error bars are sqrt(n)/n; one particle in the 0-30 degree cap is 0.03 of coverage).
+  At 1 ms the two runs were nearly identical.
+* Consistent with the fine particle-free drop: Marangoni weakens the rear-ward surface sweep by
+  about half but does not reverse it. In the F-scaled particle run both sweeps act 50 times
+  more briefly before lock than in a real drop, so the shear-made asymmetry is a lower bound and
+  the Marangoni correction to it stays small.
+* Conclusion for pure water feeds at these conditions: thermal Marangoni flow does not change
+  shell uniformity measurably; the non-uniform shell comes from gas shear. Solutal Marangoni
+  (soluteField, after the solute module) is still open.
+* One realisation each (same seed). Ensemble runs or the M3 F sweep would put error bars on the
+  shape measures themselves.
+
 ## Surface-temperature noise (5 cells per radius)
 
 Tried on the still-air octant drop (Marangoni off, so all variants have the same flow;
@@ -206,16 +250,15 @@ their Marangoni migration force relative to drag is about F times too strong.
   the reference sigma.
 * Interface speed converges at first order or better (-8.8, -2.1, -0.4% at N 16, 32, 64).
 * At 5 cells per radius, the surface temperature noise is as large as the physical
-  front-to-rear difference. An on/off shell comparison needs about 10+ cells per radius (M3 machine)
-  or an axisymmetric, particle-free drop at high resolution with real
-  properties. The latter is cheap enough for the cloud and would give the
-  Marangoni vs shear surface flow directly.
-* F-scaling keeps Marangoni relative to recession, but distorts Marangoni
-  propulsion relative to drag (about 50 times too strong) and the shear sweep relative to
-  recession (about 50 times too weak).
+  front-to-rear difference. Use 10+ cells per radius for Marangoni runs (done above).
+* F-scaling: with `sigmaTScale F` Marangoni keeps its real ratio to recession but is about
+  1800 times too strong against capillarity (drop tears) and 50 times too strong against drag.
+  Use `sigmaTScale 1`: Marangoni and shear keep their real ratio, both 50 times too weak against
+  recession.
 
 ## Files
 
 `cases/marangoni/`: `mklayers.py`, `layers_exact.py`, `cmp_layers.py`,
 `cmp_fields.py`, `plot_layers.py`, `sym_check.py`, `analyse_stream.py`,
-`shell_stream.py`, `fine_stream.py`.
+`shell_stream.py`, `fine_stream.py`, `shell_polar.py` (thickness, coverage and packing
+against polar angle; paper figure).

@@ -22,7 +22,10 @@ Usage: mkcase.py <base> <out> [method=dem] [phi=0.1] [F=50] [seed=1] key=val...
            rhoP = liquid density (neutrally buoyant) isolates other effects.
 Options: liquidSink (sharp), contactAngle (deg, 30), endTime (s, 0.004), overlap (0.01),
          sigma (0.072), kp (1: kernelPhaseWeighting),
-         marangoni (0: off; 1: sigma(T) of water scaled by F with Marangoni stress,
+         marangoni (0: off; 1: sigma(T) of water with Marangoni stress at real strength
+                (sigmaTScale 1; sigmaTScale=F scales dsigma/dT by F, which with the
+                F-scaled sigma makes Marangoni stress ~F*0.072/sigma times too strong
+                against capillarity and tore the 10 cells/R drop apart),
                 normalForce reference, liquidDepth 1 + nSmooth 8 (quietest at 5 cells
                 per radius), stress ramped in from marangoniStart 1.5e-4 s over
                 marangoniRamp 1e-4 s, net Marangoni force removed (F-scaled
@@ -228,7 +231,7 @@ if mar in ("1", "off"):
       "model water;\nT0 %g;\nsigmaTScale %g;\nnormalForce reference;\nmarangoni %s;\n"
       "surfaceTemperature liquid;\nliquidDepth %s;\nnSmooth %s;\nmarangoniStart %s;\nmarangoniRamp %s;\n"
       "marangoniNetForce %s;\n"
-      % (P["TL"], F, "true" if mar == "1" else "false", opt.get("liquidDepth", "1"),
+      % (P["TL"], float(opt.get("sigmaTScale", "1")), "true" if mar == "1" else "false", opt.get("liquidDepth", "1"),
          opt.get("nSmooth", "8"), opt.get("marangoniStart", "1.5e-4"), opt.get("marangoniRamp", "1e-4"),
          opt.get("marangoniNetForce", "remove")))
 
