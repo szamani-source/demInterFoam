@@ -25,7 +25,9 @@ Options: liquidSink (sharp), contactAngle (deg, 30), endTime (s, 0.004), overlap
          marangoni (0: off; 1: sigma(T) of water scaled by F with Marangoni stress,
                 normalForce reference, liquidDepth 1 + nSmooth 8 (quietest at 5 cells
                 per radius), stress ramped in from marangoniStart 1.5e-4 s over
-                marangoniRamp 1e-4 s; off: same file with the stress off),
+                marangoniRamp 1e-4 s, net Marangoni force removed (F-scaled
+                migration force is ~F times too strong vs drag); off: same file
+                with the stress off),
          crust (0: off; 1: constant/crustProperties, coverage criterion,
                 diffusionExponent 1.5, residualEvaporation and
                 conserveLiquidVolumeFluidFraction on)
@@ -225,8 +227,10 @@ if mar in ("1", "off"):
       "FoamFile { version 2.0; format ascii; class dictionary; object surfaceTensionProperties; }\n"
       "model water;\nT0 %g;\nsigmaTScale %g;\nnormalForce reference;\nmarangoni %s;\n"
       "surfaceTemperature liquid;\nliquidDepth %s;\nnSmooth %s;\nmarangoniStart %s;\nmarangoniRamp %s;\n"
+      "marangoniNetForce %s;\n"
       % (P["TL"], F, "true" if mar == "1" else "false", opt.get("liquidDepth", "1"),
-         opt.get("nSmooth", "8"), opt.get("marangoniStart", "1.5e-4"), opt.get("marangoniRamp", "1e-4")))
+         opt.get("nSmooth", "8"), opt.get("marangoniStart", "1.5e-4"), opt.get("marangoniRamp", "1e-4"),
+         opt.get("marangoniNetForce", "remove")))
 
 m2 = opt.get("m2", "0") == "1"
 on = lambda k: opt.get(k, "1" if m2 else "0") == "1"

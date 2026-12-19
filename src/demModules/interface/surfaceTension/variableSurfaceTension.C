@@ -23,6 +23,10 @@ Foam::variableSurfaceTension::variableSurfaceTension
     sigmaTScale_(dict.getOrDefault<scalar>("sigmaTScale", 1)),
     marangoni_(dict.getOrDefault<bool>("marangoni", true)),
     marangoniForm_(dict.getOrDefault<word>("marangoniForm", "cell")),
+    removeNetForce_
+    (
+        dict.getOrDefault<word>("marangoniNetForce", "keep") == "remove"
+    ),
     marangoniStart_(dict.getOrDefault<scalar>("marangoniStart", 0)),
     marangoniRamp_(dict.getOrDefault<scalar>("marangoniRamp", 0)),
     variableNormal_
@@ -109,13 +113,13 @@ Foam::variableSurfaceTension::variableSurfaceTension
         << (variableNormal_ ? "local" : "sigma0 (reference)")
         << ", surface temperature " << surfaceTemperature_
         << (surfaceTemperature_ == "liquid"
-            ? string
-              (
+            ? (
                   " (liquidDepth " + Foam::name(liquidDepth_)
                 + ", nSmooth " + Foam::name(nSmooth_) + ")"
-              )
-            : string())
-        << ", Marangoni form " << marangoniForm_;
+              ).c_str()
+            : "")
+        << ", Marangoni form " << marangoniForm_
+        << (removeNetForce_ ? ", net Marangoni force removed" : "");
     if (marangoniStart_ > 0 || marangoniRamp_ > 0)
     {
         Info<< ", Marangoni stress from t = " << marangoniStart_

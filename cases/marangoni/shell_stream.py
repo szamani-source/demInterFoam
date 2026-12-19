@@ -24,6 +24,9 @@ with open(os.path.join(case, "postProcessing/resolvedCoupling/particles.dat")) a
         v = line.split()
         d.setdefault(float(v[0]), []).append([float(v[3]), float(v[4]), float(v[5])])
 ts = sorted(d)
+# drop incomplete frames (a step cut off at the end of a run)
+nMax = max(len(v) for v in d.values())
+ts = [t for t in ts if len(d[t]) == nMax]
 ts = ts[::max(1, len(ts)//300)] + [ts[-1]]
 
 

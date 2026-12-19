@@ -140,6 +140,66 @@ before the shell locks. Marangoni alone (no gas flow past the drop) would collec
 the cold end. In a stream it mainly weakens the rearward sweep. Surfactants, if present, would
 suppress the thermal Marangoni flow.
 
+## Fine drop in a hot stream, real properties (v0.5.x)
+
+Particle-free 50 um water drop, real liquid density and sigma (no F-scaling),
+`sigma(T)` of water (IAPWS), 10 cells per radius, quarter domain (`stream3D`),
+air at 423 K and 1 m/s, drop held by the holdDrop force, 2 processes each.
+Marangoni on vs off from the same wet-bulb start, 1 ms (about 1.7 liquid
+viscous times). Analysis: `cases/marangoni/fine_stream.py`; plot
+`fine_drop_marangoni_on_off.png`. Surface flow = fitted `u_theta = k sin(theta)`
+of the liquid just below the surface, in the drop frame (positive = towards the rear).
+
+| mean over 0.5-1.0 ms | Marangoni off | Marangoni on |
+|---|---|---|
+| rearward surface flow k | 9.8 mm/s (7.5-14.6) | 5.2 mm/s (3.7-6.3) |
+| front minus rear surface temperature | -0.31 K | -0.22 K |
+
+* The shear-only surface flow matches the Hadamard estimate (about 9 mm/s).
+* The front is cooler, so the higher surface tension at the front pulls the surface forward,
+  against the shear. Marangoni flow cuts the rearward sweep by about half (the estimate
+  was about 30%). It also carries warm liquid forward, which cuts the front-to-rear
+  difference by about 30%.
+* The single-time velocity profiles carry cell-scale parasitic currents of about ±30 mm/s.
+  The fitted sin(theta) mode is stable to about ±2 mm/s from one write to the next.
+
+Consequence for the shell: in pure water, Marangoni flow weakens the rearward sweep but does not
+reverse it. The sweep (about 5 mm/s) is still about 30 times faster than the surface recedes (about
+0.15 mm/s), so particles still collect towards the rear and equator. With surfactants
+(no Marangoni flow), the shear-only result applies.
+
+### Particle shell, F = 50, Marangoni on with the net force removed (5 cells per radius)
+
+Run `dd/st3_on`: the same setup as `st1_off`, with `marangoniNetForce remove`. The drop now stays held
+(drift of a few um). Plot: `shell_sweep_on_off.png`.
+* In both runs the particles end up swept to the rear: 80-95% are in the rear half between 2.0 and 2.4 ms.
+* With Marangoni on the cloud sloshes: rear at 1.1-1.5 ms, front at 1.6 ms, then rear again.
+  It does not settle into a weaker steady sweep.
+* At 2.6 ms, before the shell locked (2.98 ms without Marangoni), the remaining film broke up.
+  Evaporation jumped 25 times and the particles were blown downstream. So no final shell exists for this run.
+* Not conclusive: at 5 cells per radius the F-scaled particle case cannot separate a sweep
+  reduction of the size measured in the fine drop (about half) from this unsteadiness.
+
+## Surface-temperature noise (5 cells per radius)
+
+Tried on the still-air octant drop (Marangoni off, so all variants have the same flow;
+noise = std of the surface temperature over interface cells at 0.25 ms):
+
+| change | noise |
+|---|---|
+| none (liquid sampling, no smoothing) | 0.103 K |
+| sample on the PLIC interface (local linear fit) | 0.104 K (no gain, dropped) |
+| smooth the latent-heat sink into the liquid | halves it, but moves the cooling inward and inverts the near-surface profile (dropped) |
+| smooth the latent-heat sink along the surface layer | 0.098 K (dropped) |
+| nSmooth 8 + liquidDepth 1 (surface filter) | 0.025 K |
+| 10 cells per radius, no smoothing | 0.024 K (grid-pattern part gone) |
+
+Part of the noise has the cubic symmetry of the grid (stair-step anisotropy of heat and vapour
+transfer). It is not tied to particle positions. Resolution is the effective remedy.
+`marangoniNetForce remove` takes the net Marangoni force out with a uniform force
+along the interface band (same construction as `zeroNetCapillaryForce`). F-scaled drops need it:
+their Marangoni migration force relative to drag is about F times too strong.
+
 ## Limitations and next steps
 
 * The resolved-particle contact-line force and the capillary time step still use
@@ -158,4 +218,4 @@ suppress the thermal Marangoni flow.
 
 `cases/marangoni/`: `mklayers.py`, `layers_exact.py`, `cmp_layers.py`,
 `cmp_fields.py`, `plot_layers.py`, `sym_check.py`, `analyse_stream.py`,
-`shell_stream.py`.
+`shell_stream.py`, `fine_stream.py`.
