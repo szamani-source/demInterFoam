@@ -35,37 +35,50 @@ Parallel: serial vs 2 processors split in z (the decomposition the cases use), s
 |---|---|---|---|---|
 | Experiment (n 4.48 / 5.6) | 0.96 / 0.95 | 0.62 / 0.55 | 0.37 / 0.29 | 0.20 / 0.14 |
 | Explicit DEM (v0.3.0 runs) | 0.97 | 0.61 | 0.35 | 0.19 |
-| CG-DEM l=2, kernel 3 d_p (default) | 1.17 | 0.68 | 0.38 | 0.20 |
-| CG-DEM l=2, kernel 6 d_p | 0.97 | 0.61 | 0.35 | 0.18 |
+| CG-DEM l=2, kernel 3 d_p (default; 3 seeds) | 1.16 +- 0.01 | 0.69 +- 0.03 | 0.37 +- 0.01 | 0.20 +- 0.01 |
+| CG-DEM l=2, kernel 6 d_p (3 seeds) | 0.97 +- 0.003 | 0.61 +- 0.003 | 0.35 +- 0.004 | 0.18 +- 0.001 |
 | CG-DEM l=4, kernel 3 d_p | 1.01 | | 0.35 | |
 | MP-PIC Harris-Crighton, kernel 3 | 1.17 | 0.68 | 0.38 | 0.20 |
 | MP-PIC Srivastava-Sundaresan, kernel 3 | 1.17 | 0.68 | 0.38 | 0.20 |
 | MP-PIC Srivastava-Sundaresan, kernel 6 | 0.97 | 0.61 | 0.35 | 0.18 |
 | Continuum | RZ n 4.48 is its input (1b top speed 0.366 u0 vs 0.368) | | | |
 
-MP-PIC equals CG-DEM in 1a: below theta 0.5 neither stress acts and parcels rarely touch.
+MP-PIC equals CG-DEM in 1a: below theta 0.5 neither stress acts and parcels rarely touch. +- = half the range over
+seeds 1-3 (run-to-run spread).
 
-1b, bed from phi0 0.2 at 1000 g (`bed_formation.png`; kernel 3 d_p, the same physical width, 18 um, as explicit DEM):
+1b, bed from phi0 0.2 at 1000 g (`bed_formation.png`; kernel 3 d_p, the same physical width, 18 um, as explicit DEM).
+All runs end at 69 ms:
 
-| Method | bed packing | top speed / u0 | settling time | CPU (1 core, 4 jobs sharing 4 cores) |
-|---|---|---|---|---|
-| Explicit DEM | DEM_BED | DEM_V | DEM_T | DEM_CPU |
-| CG-DEM l=2 | 0.60 | 0.44 | 45 ms | 12 min |
-| MP-PIC Harris-Crighton | 0.62 (max smoothed 0.61) | 0.43 | 43 ms | 18 min |
-| MP-PIC Srivastava-Sundaresan | 0.57 (max smoothed 0.58) | 0.44 | 43 ms | 47 min |
-| Continuum | 0.60 | 0.37 | 43 ms | 14 s |
+| Method | bed packing at 69 ms (slabs) | solids / bed height at 45 ms, 69 ms | max smoothed solids fraction | top speed / u0 | settling time | CPU (4 jobs sharing 4 cores) |
+|---|---|---|---|---|---|---|
+| Explicit DEM | 0.61 | 0.56, 0.60 | 0.66 | 0.43 | 42 ms | 5.2 h |
+| CG-DEM l=2 | 0.60 | 0.51, 0.55 | 0.61 | 0.44 | 45 ms | 12 min |
+| MP-PIC Harris-Crighton | 0.62 | 0.52, 0.58 | 0.61 | 0.43 | 43 ms | 18 min |
+| MP-PIC Srivastava-Sundaresan | 0.57 | 0.51, 0.55 | 0.58 | 0.43 | 43 ms | 47 min |
+| Continuum | 0.60 | 0.56 (top 54 um) | 0.60 (cMax) | 0.37 | 43 ms | 14 s |
 
-Bed packing = mean of slabs from 2 d_p above the floor to 2 d_p below the bed top (`analyse_bed.py`); settling
-time = first time the top (highest slab above phi0/2) is within one particle diameter of its final height (54 um for
-all). Continuum needs D0 ~ 0.01 u0 d (1.8e-10 m2/s at 1000 g); the `mkcont.py` default 1e-7 left a graded 0.42 bed.
+Slab packing = mean of slabs (one parcel diameter thick) from 2 d_p above the floor to 2 d_p below the bed top
+(`analyse_bed.py`). Solids / bed height = 30 um of solids over the top height (99.5th percentile of centres + radius).
+Settling time = first time the top is within one particle diameter of its final height. Continuum needs D0 about
+0.01 u0 d (1.8e-10 m2/s at 1000 g); the `mkcont.py` default 1e-7 left a graded 0.42 bed.
+
+**Explicit DEM keeps compacting after the top arrives**: solids / height 0.56 at 45 ms, 0.585 at 50, 0.60 at 60,
+0.61 at 69 ms, still creeping. Contacts carry no overlap (max 0.2 % of d), so this is rearrangement (mu 0.3, no
+rolling resistance or cohesion), not spring softness. The earlier table value (0.57, v0.3.0) was this bed at an earlier
+stage. At equal times the methods differ by less than the spread between the two packing measures (about 0.05),
+because the bed is only 17 particle (8 parcel) diameters tall.
 
 ## Findings
 
-1. **Srivastava-Sundaresan removes the MP-PIC over-packing**: 0.57 (DEM 0.57) instead of 0.62, with literature
-   coefficients and no fitting. Cost: the stress is stiffer near packing (dtau/dtheta about 4x Harris-Crighton at the
-   bed state), so the explicit stress makes the parcels jitter (rms speed 2.7 u0 in the packed bed vs 0.66 for
-   Harris-Crighton and 0.15 for CG-DEM) and the time step drops; 2.6x the run time of Harris-Crighton.
-   An implicit or damped stress (O'Rourke & Snider 2012) would be the next step if MP-PIC is used for packed beds.
+1. **Srivastava-Sundaresan gives a looser MP-PIC bed** with literature coefficients and no fitting: slab packing 0.57
+   against 0.62 for Harris-Crighton (whose Ps is fitted to the bed weight) and the smoothed solids fraction stays
+   below 0.58 instead of being held at the 0.6 cap. It is closer to the measured random loose packing of silica
+   (0.55-0.60) and to explicit DEM when the top arrives (0.56). It is not closer to explicit DEM at 69 ms (0.61), which keeps compacting. The
+   premise that MP-PIC over-packs relative to DEM does not hold at equal times in this bed: a decisive test needs a
+   taller bed (30+ parcel diameters) and a DEM contact model with rolling resistance. Cost: the stress is stiffer near
+   packing (dtau/dtheta about 4x Harris-Crighton at the bed state), so the explicit stress makes the parcels jitter (rms
+   speed 2.7 u0 in the packed bed vs 0.66 for Harris-Crighton and 0.15 for CG-DEM) and the time step drops; 2.6x the
+   run time of Harris-Crighton. An implicit or damped stress (O'Rourke & Snider 2012) would be the next step.
 2. **Coarse-grain scaling (Sakai & Koshizuka 2009, as de Munck et al. 2023 recommend) holds**: drag l^3 x single-
    particle drag at d_p/l (`unresolvedCoupling.C`), volume, mass, buoyancy, added mass and heat exchange as l^3
    particles, contacts on the parcel. l=4 gives 0.35 at phi 0.2, the explicit-DEM value.
