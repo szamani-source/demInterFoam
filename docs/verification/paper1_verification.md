@@ -94,7 +94,24 @@ RESULT_TENCATE
 
 ## 8. Strong scaling
 
-RESULT_SCALING
+Container with 4 cores (no larger machine available here), fixed dt, 25 steps, wall time per step over steps 4-25
+(`tools/scaling_stats.py`, `plots/strong_scaling.py`).
+
+| Case | cores | s/step | speed-up | peak memory (GB, all processes) |
+|---|---|---|---|---|
+| resolved 2 m/s entry, 432k cells, 1 sphere (plicRDF) | 1 | 3.73 | 1.00 | 1.46 |
+| | 2 | 2.00 | 1.86 | 1.56 |
+| | 4 | 1.23 | 3.04 | 1.94 |
+| same, plicRDFperiodic | 4 | 1.18 | - | 2.11 |
+| unresolved hindered settling, 10k cells, 30 558 particles | 1 | 38.2 | 1.00 | 0.68 |
+| | 2 | 14.9 | 2.57 | 0.88 |
+| | 4 | 8.7 | 4.39 | 1.18 |
+
+Resolved: 8.6 us per cell-step in serial, 76 % parallel efficiency on 4 cores. Unresolved: 1.25 ms per particle-step
+in serial; superlinear on 2 and 4 cores (smaller particle lists per process fit in cache). Memory grows by at most
+4 MB per step per process over 25 steps with both PLIC variants, within sampling noise; the earlier observation of
+memory doubling over a long resolved run needs a longer test. Scaling beyond 4 cores needs a larger machine.
+Figure: `fig_strong_scaling`.
 
 ## 9. 0.3 m/s entry, current solver
 
