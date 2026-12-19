@@ -39,19 +39,18 @@ One vapour mass fraction $Y_v$ is solved in both phases; liquid cells hold the s
 Test & Reference & Result\\\midrule
 Stefan tube & $\rho D/L\,\ln[(1-Y_\infty)/(1-Y_s)]$ & $-0.002\%$ (incompr.), $-0.006\%$ (compr.)\\
 Isothermal drop, $B=0.43$ & 1D ALE & $+1.2\%$ (5 cells/R), $+0.6\%$ (8)\\
-\SI{50}{\micro m} drop, \SI{150}{\celsius} dry air & wet bulb \SI{36.36}{\celsius} & cycles 35.5--\SI{38.9}{\celsius} (period $\approx$25 ms) at 5 cells/R\\
+\SI{50}{\micro m} drop, \SI{150}{\celsius} dry air & wet bulb \SI{36.36}{\celsius} & \SI{36.16}{\celsius} between heating episodes at 8 cells/R ($-0.2$ K); episodes every $\approx$8 ms\\
 Drop held in 5 m/s, \SI{150}{\celsius}, Re 11.3 & Sh 3.64 \cite{RanzMarshall1952} / 3.31 \cite{Abramzon1989} & 3.64/3.53/3.48 at 5/8/12 cells/R; extrapolated 3.37 (order 1.09)\\
 Drop in a moving frame & Schiller--Naumann + Basset & $-7\%$ (5 cells/R), $-1.1\%$ (8)\\
 Static drop & 0 & \SI{1.4e-4}{m/s}\\
 Lamb $n=2$ oscillation & Lamb & period 0.5\%, damping 0.88 at 12 cells/R\\\bottomrule
 \end{tabular}\end{table}
-The convective Sherwood number converges at first order (\cref{fig:sh}); the extrapolated value is 1.8\% above Abramzon--Sirignano and 7.5\% below Ranz--Marshall. At 5 cells per radius the wet-bulb drop does not settle: its temperature, bulk included, cycles between 35.5 and \SI{38.9}{\celsius} with a period of about 25 ms and the evaporation rate swings between 0.6 and 1.2 times theory, because interface cells switch sides of $\alpha=0.5$ (\cref{fig:wb}). The earlier value of \SI{36.10}{\celsius} at 30 ms was one point on this cycle.
+The convective Sherwood number converges at first order (\cref{fig:sh}); the extrapolated value is 1.8\% above Abramzon--Sirignano and 7.5\% below Ranz--Marshall. Between intermittent heating episodes, the wet-bulb drop relaxes to 36.16--\SI{36.18}{\celsius} at 8 cells per radius, within 0.2 K of the theoretical \SI{36.36}{\celsius} (0.5 K at 5 cells per radius), and evaporates at 1.01 times the wet-bulb rate (\cref{fig:wb}). The episodes come from the sharp liquid/gas switch of the evaporating faces: the vapour flux turns on and off in steps as interface cells cross $\alpha=0.5$. They lift the drop temperature by 0.4--1.3 K; refining from 5 to 8 cells per radius shortens their period from about 25 to about 8 ms but does not remove them.
 \begin{figure}[t]\centering
 \includegraphics[width=0.48\textwidth]{figures/sherwood_convergence.png}\hfill
 \includegraphics[width=0.48\textwidth]{figures/wet_bulb_steady.png}
-\caption{Sherwood number vs resolution (left); wet-bulb drop temperature at 5 cells/R (right).}\label{fig:sh}\label{fig:wb}\end{figure}
-\gap{wet bulb at 8 cells/R to 40 ms (finishing 19 Dec about 14:00 UTC): does the cycle shrink with resolution?}
-\gap{fix or bound the interface-cell switching that drives the wet-bulb cycle (it also drives the surface-temperature noise of the Marangoni section)}
+\caption{Sherwood number vs resolution (left); wet-bulb drop temperature at 5 and 8 cells/R (right).}\label{fig:sh}\label{fig:wb}\end{figure}
+\gap{test a smooth alpha-weighted switch of the evaporating faces to remove the heating episodes (they likely also drive the surface-temperature noise of the Marangoni section)}
 \begin{figure}[t]\centering
 \includegraphics[width=0.32\textwidth]{figures/M1_stefan_tube.png}\hfill
 \includegraphics[width=0.32\textwidth]{figures/M2_d2_law.png}\hfill

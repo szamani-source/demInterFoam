@@ -24,14 +24,13 @@ Generated from the `\gap{}` marks in the drafts (2026-12-19). Each line is a mis
 - [ ] **Conclusions**: write after results are final
 - [ ] **Code availability**: repository URL, licence (GPLv3 as an OpenFOAM derivative), archived version DOI, release tag
 
-## Paper 2: physics modules (10)
+## Paper 2: physics modules (9)
 
 - [ ] **Front matter**: author names
 - [ ] **Front matter**: affiliation
 - [ ] **Introduction**: tighten the novelty claim: which of these modules is new vs re-implemented? Likely new: heat history term for point particles in two-way coupled VOF; particle forces inside DEM sub-steps with drag (contactDrag); sigma(T) with paraboloid + potential force
 - [ ] **Module architecture**: module table as a figure
-- [ ] **Interface evaporation**: wet bulb at 8 cells/R to 40 ms (finishing 19 Dec about 14:00 UTC): does the cycle shrink with resolution?
-- [ ] **Interface evaporation**: fix or bound the interface-cell switching that drives the wet-bulb cycle (it also drives the surface-temperature noise of the Marangoni section)
+- [ ] **Interface evaporation**: test a smooth alpha-weighted switch of the evaporating faces to remove the heating episodes (they likely also drive the surface-temperature noise of the Marangoni section)
 - [ ] **Variable surface tension and Marangoni stress**: surface-temperature noise: cell-scale 0.2-0.3 K rms at 5 cells/R, 4x lower at 10; state the resolution needed for Marangoni-driven results; fine-drop result is a single resolution
 - [ ] **Particle temperature**: confirm which d/h hp20/hp40 correspond to
 - [ ] **Liquid-phase particle forces**: which bridge model the Part 3 drop runs should use (they used the default Rabinovich form)
