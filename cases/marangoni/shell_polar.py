@@ -70,10 +70,10 @@ def polar(x, d, R0):
         sa = 2*math.pi*(math.cos(math.radians(lo)) - math.cos(math.radians(hi)))
         rm = r[m]
         if len(rm) < 3:
-            out.append(dict(theta=(lo + hi)/2, n=int(m.sum()))); continue
+            out.append(dict(theta=(lo + hi)/2, n=int(m.sum()), expected=float(sa/(4*math.pi)*len(full)))); continue
         ri = np.percentile(rm - d/2, 10); ro = np.percentile(rm + d/2, 90)
         Vc = sa/3*(ro**3 - max(ri, 0)**3)
-        out.append(dict(theta=(lo + hi)/2, n=int(m.sum()),
+        out.append(dict(theta=(lo + hi)/2, n=int(m.sum()), expected=float(sa/(4*math.pi)*len(full)),
                         density=float(m.sum()/sa/(len(full)/(4*math.pi))),
                         rIn=float(ri/R0), rOut=float(ro/R0), thickness=float((ro - ri)/d),
                         packing=float(m.sum()*math.pi/6*d**3/Vc)))
@@ -96,7 +96,13 @@ for arg in sys.argv[2:]:
     core = rr < 0.5*np.median(rr)
     whole = measures(full[~core], d)
     whole["nCore"] = int(core.sum())
-    cases.append(dict(case=c, label=lab or os.path.basename(c), t=float(t), tLock=lockTime(c),
+    hist = []
+    for tk in ts[::max(1, len(ts)//150)]:
+        b0, _, _ = polar(F[tk], d, R0)
+        # 60-degree caps (two bins each): fewer particles-in/out jumps
+        cap = lambda bs: sum(x["n"] for x in bs)/sum(x["expected"] for x in bs)
+        hist.append([float(tk), cap(b0[:2]), cap(b0[-2:])])
+    cases.append(dict(hist=hist, case=c, label=lab or os.path.basename(c), t=float(t), tLock=lockTime(c),
                       xCentroid=float(xc/R0), bins=bins,
                       whole=dict(crustPacking=whole["crustPacking"], midShellPacking=whole["peakPacking"],
                                  thicknessOverD=whole["thicknessOverD"], z=whole["z"],
@@ -115,7 +121,8 @@ for i, cs in enumerate(cases):
     th = [x["theta"] for x in b]
     kw = dict(color=cols[i], marker=mk[i], ms=4, lw=1, label=cs["label"])
     ax[0].plot(th, [x["thickness"] for x in b], **kw)
-    ax[1].plot(th, [x["density"] for x in b], **kw)
+    ax[1].errorbar(th, [x["density"] for x in b],
+                   yerr=[x["density"]/math.sqrt(x["n"]) for x in b], capsize=2, **kw)
     ax[2].plot(th, [x["packing"] for x in b], **kw)
 for a, yl, tl in zip(ax, ["shell thickness / d", "coverage (1 = uniform)", "local packing fraction"],
                      ["(a)", "(b)", "(c)"]):
@@ -140,11 +147,22 @@ for i, cs in enumerate(cases[:3]):
     a.set(xlim=(-1, 1), ylim=(-1, 1), aspect="equal", xlabel="x / R$_0$", ylabel="y / R$_0$",
           title=f"({'def'[i]}) {cs['label']}\nt = {cs['t']*1e3:.2f} ms{lt}")
     a.title.set_fontsize(8)
+a = fig.add_subplot(gs[1, 2])
+for i, cs in enumerate(cases):
+    h = np.array(cs["hist"])
+    a.plot(h[:, 0]*1e3, h[:, 1], color=cols[i], lw=1, label=cs["label"])
+    a.plot(h[:, 0]*1e3, h[:, 2], color=cols[i], lw=1, ls="--")
+    if cs["tLock"]:
+        a.axvline(cs["tLock"]*1e3, color=cols[i], lw=0.5, ls=":")
+a.axhline(1, color="k", lw=0.5)
+a.set(xlabel="t [ms]", ylabel="cap coverage (1 = uniform)", title="(f) front 0-60 deg (solid),\nrear 120-180 deg (dashed)")
+a.title.set_fontsize(8)
+a.grid(alpha=0.25, lw=0.4)
 fig.tight_layout()
 fig.savefig(prefix + ".png", dpi=300)
 fig.savefig(prefix + ".pdf")
 for cs in cases:
-    cs.pop("xy")
+    cs.pop("xy"); cs["hist"] = cs["hist"][::5]
 json.dump(cases, open(prefix + ".json", "w"), indent=1)
 for cs in cases:
     print(cs["label"], f"t={cs['t']*1e3:.3f} ms lock={cs['tLock']}", json.dumps(cs["whole"]))
