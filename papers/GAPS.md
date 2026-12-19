@@ -36,20 +36,23 @@ Generated from the `\gap{}` marks in the drafts (2026-12-19). Each line is a mis
 - [ ] **Liquid-phase particle forces**: which bridge model the Part 3 drop runs should use (they used the default Rabinovich form)
 - [ ] **Conclusions**: write after results are final
 
-## Paper 3: drying drop (18)
+## Paper 3: drying drop (21)
 
 - [ ] **Front matter**: author names
 - [ ] **Front matter**: affiliation
 - [ ] **Front matter**: update with real-property, 10 cells/R and experimental results
 - [ ] **Crust and locking**: justify coverage 0.8 and zLock 3 from literature or show sensitivity (a stricter lock raised mid-shell packing to 0.66)
-- [ ] **Case**: state Peclet and capillary numbers before and after scaling, and show they are preserved (Tatsumi et al. and Xia and Kamlah use similar accelerations); or rerun at real properties (milestone M3)
+- [ ] **Case**: real-property test 2 at 10 cells/R (milestone M3) to confirm: about 1000 CPU-h, needs a 16--32 core machine
 - [ ] **Case**: octant symmetry: rerun with symmetryImages on (30\% of particles overlapped their mirror images in earlier runs)
 - [ ] **Four methods on the same drop**: coarse-grained DEM and MP-PIC need many more parcels (l close to 1) for a fair test; cost per method on this case
 - [ ] **Structure of the crust**: shell thickness ratio T/R 0.35 vs Tsapis 0.28 $\pm$ 0.14: need the matching Peclet number and a proper comparison
 - [ ] **Structure of the crust**: sweep contact angle and adhesion to test the cohesion/capillary-force ratio of Breinlinger et al.
 - [ ] **Drop in a hot stream**: 10 cells/R shell runs with Marangoni on/off (running 19 Dec) replace the 5 cells/R stream result; report shell thickness vs polar angle and mid-shell packing
 - [ ] **Drop in a hot stream**: last ~1 ms of the held-drop run unreliable (holding acceleration 3e5 m/s2): moving-frame alternative?
-- [ ] **Comparison with experiments**: Nesic and Vodnik silica droplets (101 and 178 C): drying curve and temperature; Archer et al.\ levitated colloidal droplets: particle density vs Peclet. No experimental comparison yet; this is the main missing piece
+- [ ] **Comparison with experiments**: Nusselt number not converged at 16 cells/R: explains the 0.68 rate ratio; finer gas-side mesh or boundary-layer refinement
+- [ ] **Comparison with experiments**: second drying stage: sub-grid crust resistance in the meniscus flux plus Knudsen diffusion
+- [ ] **Comparison with experiments**: Nesic-Vodnik at 178 C (running)
+- [ ] **Comparison with experiments**: Archer et al.\ levitated colloidal droplets: particle density vs P\'eclet
 - [ ] **From 3D simulations to a morphology prediction**: calibrated at one condition only (still air, 150 C, F = 50): add M3 real-property and Peclet-sweep runs to the targets
 - [ ] **From 3D simulations to a morphology prediction**: 3D crust lock forbids buckling, so the buckled branch rests on Tsapis et al.\ only; a 3D shell-mechanics check or experiment is needed
 - [ ] **From 3D simulations to a morphology prediction**: dense probability is sensitive to $\phi_c$, fitted close to $\phi_\mathrm{max}=0.64$: show sensitivity

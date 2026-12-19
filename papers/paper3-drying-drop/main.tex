@@ -27,7 +27,18 @@ Particles cut by the surface form the skin. When the skin coverage exceeds 0.8 f
 \gap{justify coverage 0.8 and zLock 3 from literature or show sensitivity (a stricter lock raised mid-shell packing to 0.66)}
 \subsection{Case}
 \SI{50}{\micro m} water droplet, 58 silica particles of \SI{3}{\micro m} in the octant (initial solids fraction 0.1), air at \SI{150}{\celsius}, 5 cells per radius. To make runs affordable the liquid density is divided by 50 and the surface tension set to \SI{0.002}{N/m}; diffusivity and gas conductivity are scaled together.
-\gap{state Peclet and capillary numbers before and after scaling, and show they are preserved (Tatsumi et al. and Xia and Kamlah use similar accelerations); or rerun at real properties (milestone M3)}
+\Cref{tab:scaling} compares the dimensionless groups of the real and scaled drop. Viscous and thermal ratios are kept exactly. The solids P\'eclet number rises from $1.2\times10^4$ to $5.8\times10^5$, but both values are far in the ballistic (sweep) regime, where the receding surface collects the particles regardless of diffusion. The capillary number and the drag-to-capillary force ratio rise by about three orders of magnitude while staying small, and the drying time remains much longer than the capillary relaxation time.
+\begin{table}[h]\centering\small
+\caption{Dimensionless groups of the real and scaled drying drop.}\label{tab:scaling}
+\begin{tabular}{lcc}\toprule
+Group & real & scaled ($F=50$)\\\midrule
+Solids P\'eclet number & $1.2\times10^4$ & $5.8\times10^5$\\
+Capillary number & $10^{-6}$ & $1.8\times10^{-3}$\\
+Particle drag / capillary force & $9\times10^{-6}$ & $1.7\times10^{-2}$\\
+Drying time / capillary time & $1.7\times10^4$ & 400\\
+Viscous and thermal ratios & \multicolumn{2}{c}{kept}\\\bottomrule
+\end{tabular}\end{table}
+\gap{real-property test 2 at 10 cells/R (milestone M3) to confirm: about 1000 CPU-h, needs a 16--32 core machine}
 \gap{octant symmetry: rerun with symmetryImages on (30\% of particles overlapped their mirror images in earlier runs)}
 
 \section{Results}
@@ -65,7 +76,16 @@ With the droplet held in air at \SI{423}{K} and \SI{1}{m/s}, the gas shear sweep
 \gap{last ~1 ms of the held-drop run unreliable (holding acceleration 3e5 m/s2): moving-frame alternative?}
 
 \subsection{Comparison with experiments}
-\gap{Nesic and Vodnik silica droplets (101 and 178 C): drying curve and temperature; Archer et al.\ levitated colloidal droplets: particle density vs Peclet. No experimental comparison yet; this is the main missing piece}
+Nesic and Vodnik \cite{NesicVodnik1991} dried \SI{1.96}{mm} drops of \SI{16}{nm} colloidal silica held in a \SI{1.73}{m/s} air stream at \SI{101}{\celsius}; the measured points are taken from the reproduction by Bhattacharjee and Gnanaskandan \cite{Bhattacharjee2024}. Colloidal particles are far below the cell size, so the drop uses the continuum suspension model with the crust module, in a quarter domain at 8 cells per radius with $F=100$ and the P\'eclet number kept exactly. Internal circulation (Re 184) keeps the drop mixed, so the crust locks at the colloidal gel point (solids fraction 0.40) rather than at close packing, which would lock only at about 95 s. During the first drying stage the simulated rate is 0.68 of the measured one and the drop is colder (28.5--\SI{29.5}{\celsius} against 32--\SI{35}{\celsius}). Rescaled by this rate ratio, the crust locks at 62 s against about 63 s measured, with a drop mass of 2.38 mg against about 2.3 mg (\cref{fig:nv}).
+
+The rate deficit comes from the gas-side heat transfer: the Sherwood number is grid-converged (8.25, 8.21, 7.94 and 8.25 at 6, 8, 12 and 16 cells per radius, against 8.84 from Ranz--Marshall), but the Nusselt number is still rising with resolution (7.44 to 8.05, against 9.25). $F=10$ and $F=100$ give Sherwood and Nusselt numbers within 3\%. The second drying stage is not reproduced: the drop stays at \SI{30}{\celsius} where the measured one heats to \SI{95}{\celsius}, because the crust is only 1--2 cells thick, the meniscus flux ignores its resistance, and Knudsen diffusion in the nanometre pores is missing. The 1D model of \cref{sec:reduced}, calibrated on micron particles, locks too early (50 s).
+\begin{figure}[h]\centering
+\includegraphics[width=0.95\linewidth]{figures/nesic_vodnik_101C.png}
+\caption{Nesic--Vodnik silica drop at \SI{101}{\celsius}: drop mass, centre temperature, and mass against time rescaled by the first-stage rate ratio, against measurement.}\label{fig:nv}\end{figure}
+\gap{Nusselt number not converged at 16 cells/R: explains the 0.68 rate ratio; finer gas-side mesh or boundary-layer refinement}
+\gap{second drying stage: sub-grid crust resistance in the meniscus flux plus Knudsen diffusion}
+\gap{Nesic-Vodnik at 178 C (running)}
+\gap{Archer et al.\ levitated colloidal droplets: particle density vs P\'eclet}
 
 \section{From 3D simulations to a morphology prediction}
 \label{sec:reduced}
