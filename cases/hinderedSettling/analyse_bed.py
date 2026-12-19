@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Test 1b: settling into a bed. For each case: top-interface and bed-top
-heights against time, final bed packing fraction, and the Kynch prediction
+heights against time, final bed packing fraction, the settling time (top within one particle diameter
+of its final height), and the Kynch prediction
 (Richardson-Zaki flux, n given) for comparison.
 Interfaces from the solids-fraction profile in slabs of one (parcel)
 diameter: top = highest slab with phi > phi0/2; bed = highest slab, below
@@ -45,6 +46,11 @@ for c in sys.argv[1:]:
     m = (hh > 0.6*H) & (hh < 0.95*H)
     vTop = -np.polyfit(tt[m], hh[m], 1)[0] if m.sum() > 2 else float("nan")
     res["vTop_over_u0"] = vTop/u0
-    print("%-12s phi0 %.3f bed phi %.3f  top speed/u0 %.3f (RZ 4.48: %.3f)  t_end %.4f s  (Kynch, n 4.48, its phiBed: %.4f)" % (
-        os.path.basename(c.rstrip("/")), phi0, phiBed, vTop/u0, (1-phi0)**4.48, tf, res["kynch_n4.48"]["tEnd"]))
+    # settling time: first time the top is within one real particle
+    # diameter of its final height (slabs of a parcel diameter: within one slab)
+    near = np.nonzero(hh <= hh[-1] + p["d"]*1.001)[0]
+    res["tSettle"] = float(tt[near[0]]) if len(near) else float("nan")
+    res["hTopFinal"] = float(hh[-1])
+    print("%-12s phi0 %.3f bed phi %.3f  top speed/u0 %.3f (RZ 4.48: %.3f)  t_end %.4f s  t_settle %.4f s  top %.1f um  (Kynch, n 4.48, its phiBed: %.4f)" % (
+        os.path.basename(c.rstrip("/")), phi0, phiBed, vTop/u0, (1-phi0)**4.48, tf, res["tSettle"], 1e6*hh[-1], res["kynch_n4.48"]["tEnd"]))
 json.dump(out, open("bed_results.json", "w"))
