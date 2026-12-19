@@ -36,6 +36,10 @@ Description
         nRZ        4.65;    // Richardson-Zaki exponent
         D0         1e-7;    // packing diffusivity scale [m2/s]
         beta       3;
+        DBrownian  0;       // constant (Brownian / collective) diffusivity
+                            // added to D_f [m2/s]; 0 = off (colloids:
+                            // Stokes-Einstein kT/(6 pi mu a), times the
+                            // drying acceleration F of a scaled run)
         packEps    0.01;
         viscosity  true;    // Krieger-Dougherty
         etaIntr    2.5;
@@ -84,7 +88,7 @@ class suspensionModel
     dictionary dict_;
     scalar cMax_, c0_;
     vector u0_;
-    scalar nRZ_, D0_, beta_, packEps_;
+    scalar nRZ_, D0_, beta_, DBrownian_, packEps_;
     bool viscosity_;
     scalar etaIntr_, muCap_, alphaMin_;
     label nIter_;
