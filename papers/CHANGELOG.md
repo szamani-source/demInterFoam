@@ -14,3 +14,4 @@
 - 2026-12-19 13:12 UTC: Paper 2: wet bulb at 8 cells/R: 36.16 C between heating episodes (-0.2 K); episodes from the sharp evaporating-face switch remain (gap: smooth switch).
 - 2026-12-19 13:58 UTC: Paper 1: ten Cate E4 at d/h 12 (-5.0%): mesh-converged 4-5% below experiment (new gap: cause). Code availability cites v0.6.0 (89baf37).
 - 2026-12-19 19:40 UTC: Paper 3: Nesic-Vodnik 101 C comparison (front E): crust locks at gel point, 62 s vs ~63 s measured after first-stage rate rescaling (0.68); second stage not reproduced. Scaling table (real vs scaled dimensionless groups) replaces the scaling gap. M3 needs ~1000 CPU-h.
+- 2026-12-19 20:52 UTC: Paper 3: Nesic-Vodnik 178 C first stage (rate 0.56x, drop 37 C vs 44-49 C) and cold-drop budget at 101 C (mesh 1.7 K, radiation, thermocouple, humid air close the gap).

@@ -82,9 +82,14 @@ The rate deficit comes from the gas-side heat transfer: the Sherwood number is g
 \begin{figure}[h]\centering
 \includegraphics[width=0.95\linewidth]{figures/nesic_vodnik_101C.png}
 \caption{Nesic--Vodnik silica drop at \SI{101}{\celsius}: drop mass, centre temperature, and mass against time rescaled by the first-stage rate ratio, against measurement.}\label{fig:nv}\end{figure}
-\gap{Nusselt number not converged at 16 cells/R: explains the 0.68 rate ratio; finer gas-side mesh or boundary-layer refinement}
-\gap{second drying stage: sub-grid crust resistance in the meniscus flux plus Knudsen diffusion}
-\gap{Nesic-Vodnik at 178 C (running)}
+The cold drop can be accounted for step by step: the run gives \SI{28.9}{\celsius}; converged gas-side transfer raises the wet bulb to \SI{30.6}{\celsius} (the mesh accounts for 1.7 K), radiation to \SI{31.4}{\celsius}, heat through the thermocouple (5--10 mW) to 31.9--\SI{32.5}{\celsius}, and humid rather than dry inlet air adds another 2.6 K, against 33--\SI{35}{\celsius} measured.
+
+At \SI{178}{\celsius} (2.5 m/s, Re 213, \cref{fig:nv178}) the first stage is again slow and cold: the drop sits at 36.5--\SI{37.8}{\celsius} against 44--\SI{49}{\celsius} measured (wet bulb with converged transfer \SI{40.9}{\celsius}, \SI{42.1}{\celsius} with radiation, \SI{44.4}{\celsius} with humid air), and the rate is 0.56 of the measured one (3.74 against 3.12 mg at 10.2 s). The crust has not locked by 35 s, while the measured temperature jump comes at 28--30 s.
+\begin{figure}[h]\centering
+\includegraphics[width=0.95\linewidth]{figures/nesic_vodnik_178C.png}
+\caption{Nesic--Vodnik silica drop at \SI{178}{\celsius}, first drying stage, against measurement.}\label{fig:nv178}\end{figure}
+\gap{gas-side heat transfer under-resolved (Nusselt still rising at 16 cells/R): boundary-layer refinement, plus radiation and the experiment's humid air, to close the first-stage rate gap}
+\gap{second drying stage: sub-grid crust resistance in the meniscus flux plus Knudsen diffusion; at 178 C a boiling model}
 \gap{Archer et al.\ levitated colloidal droplets: particle density vs P\'eclet}
 
 \section{From 3D simulations to a morphology prediction}
