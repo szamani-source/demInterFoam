@@ -105,6 +105,36 @@ Pr 0.71 (RM Sh 8.84, Nu 9.25; Whitaker Nu 8.41):
   wet bulb (~32.5 C) and evaporates ~20% slower (lower vapour pressure at the surface).
 - F = 10 and F = 100 give the same Sh and Nu within 3%: the drying acceleration leaves the gas side alone, as argued above.
 
+### 101 C drop (8 cells/R, F 100, 4 cores, ~5 h)
+
+![Nesic-Vodnik 101 C](nesic_vodnik_101C.png)
+
+`make_figure.py`: (a) mass, (b) centre temperature, (c) mass against time multiplied by the ratio of first-stage rates
+(simulated 0.0295 mg/s against a fit of 0.0437 mg/s to the measured points up to 48 s; ratio 0.68). Runs:
+close-packing lock (cMax 0.64) from 0 to 33 s, then the gel-point run (cMax 0.42, lock at 0.40) restarted from 30 s.
+
+1. **First stage.** The drop dries at 0.68x the measured rate and sits at 28.5-29.5 C against the measured 32-35 C.
+   Both follow from the under-resolved heat transfer above (Nu -19% at 8 cells/R). The measured points scatter a lot
+   (10-20 drops per curve; the 19.7 s point is 0.5 mg below its neighbours). The thermocouple and radiation also add
+   heat in the experiment.
+2. **Internal circulation mixes the drop.** At Re 184, shear-driven circulation keeps the 16 nm solids nearly uniform:
+   the highest local fraction fell from 0.52 at 9 s to 0.33 at 30 s while the mean rose. A crust locking at close
+   packing (0.61) would therefore form only when the mean reaches ~0.6, at ~95 s (the run, rescaled).
+   The measured mass at the temperature jump (2.3 mg at ~63 s) puts the mean at ~0.39.
+   That is the gel point of colloidal silica, not close packing. With the lock at 0.40, the crust starts at 92 s of
+   simulated time: **62 s after rescaling by the first-stage rate, against ~63 s measured**, at 2.38 mg (measured ~2.3 mg).
+   The lock fraction was chosen from the same data, so this checks that the mixing and lock dynamics are consistent;
+   it is not a blind prediction. For comparison, the 1D reduced model (calibrated on the still-air test 2, Pe_mix 28)
+   locks at 50 s because it does not have this mixing.
+3. **Second stage: not reproduced.** In the experiment the rate collapses and the centre reaches 95 C within 16 s of
+   locking. In the run the rate falls only 20% in the 23 s after locking (1.67e-8 to 1.32e-8 kg/s) and the temperature
+   stays at 30 C. Causes:
+   (a) at 8 cells/R the crust is 1-2 cells thick;
+   (b) the interface coupling at a meniscus inside a crust cell uses the free-gas diffusivity, so only gas-gas faces
+   feel the crust;
+   (c) there is no Knudsen diffusion: 16 nm pores against a 0.14 um mean free path cut D ~10x (D_K ~ 3e-6 vs 3.1e-5 m2/s).
+   Next: a Knudsen/crust-aware interface coupling option, and the 12-16 cells/R runs on the big machine.
+
 ## Run sizing (M3 and M4 production)
 
 Measured costs on this 4-core container:
