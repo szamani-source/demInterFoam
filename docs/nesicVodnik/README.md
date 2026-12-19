@@ -135,6 +135,32 @@ close-packing lock (cMax 0.64) from 0 to 33 s, then the gel-point run (cMax 0.42
    (c) there is no Knudsen diffusion: 16 nm pores against a 0.14 um mean free path cut D ~10x (D_K ~ 3e-6 vs 3.1e-5 m2/s).
    Next: a Knudsen/crust-aware interface coupling option, and the 12-16 cells/R runs on the big machine.
 
+### Why the drop is cold (101 C, surface heat and vapour balance)
+
+| contribution | drop temperature |
+|---|---|
+| run, 8 cells/R (Nu 7.53, Sh 8.21) | 28.9 C (balance) / 28.5-29.5 C (run) |
+| 16 cells/R transfer (Nu 8.05, Sh 8.25) | 29.7 C |
+| converged transfer (Ranz-Marshall or Whitaker), same properties | 30.6 C |
+| + radiation from 101 C surroundings (emissivity 0.95; not in the solver) | 31.4 C |
+| + 5-10 mW along the thermocouple/filament (sizes not published) | 31.9-32.5 C |
+| air vapour fraction 0.008 (room air heated, not dried) instead of 0.0025 (RH 0.4% at 101 C) | +2.6 K |
+| measured plateau | 33-35 C (Bhattacharjee's model: 33.3 C) |
+
+The mesh accounts for 1.7 K. Radiation, thermocouple conduction and the uncertain inlet humidity account for the rest.
+The boundary conditions (fixed inlet T, open outlet, slip sides at 5 R) raise Nu and Sh equally and do not cool the drop.
+
+### 178 C drop, first stage (8 cells/R, F 100, to 35 s)
+
+![Nesic-Vodnik 178 C](nesic_vodnik_178C.png)
+
+Air at 2.5 m/s (Re 213), dry, lock at the gel point as at 101 C. The drop plateaus at 36.5-37.8 C, against a converged-transfer wet bulb
+of 40.9 C (42.1 C with radiation, 44.4 C with humid air) and 44-49 C measured. It dries at 0.56x the measured rate
+(mass 3.74 vs 3.12 mg at 10.2 s, 2.75 vs 1.62-1.72 mg at 28 s), so no crust forms before 35 s; the measured temperature
+jump is at ~28-30 s. The deficit is larger than at 101 C because the higher Re thins the thermal boundary layer further.
+The boiling stage (centre above 100 C, measured after ~40 s) needs a boiling model (the evaporation module caps the
+surface vapour pressure below ambient).
+
 ## Run sizing (M3 and M4 production)
 
 Measured costs on this 4-core container:
