@@ -10,7 +10,14 @@
     kick is skipped for these parcels; the coupling stores the drag rate
     beta m/(m + m_a) and the drag-limited velocity Ut = u + F_other/beta here,
     and sphereContact applies -beta_I (U - Ut) in every sub-step, with
-    beta_I = beta/(1 + beta dt_s/m). The sub-step is limited to
+    beta_I = beta/(1 + beta dt_s/m). With the implicit added mass the drag
+    rate is beta/(m + m_a); the contact and liquid-phase forces of the
+    sub-steps are scaled by m/(m + m_a) as well (contactDragAddedMass, default
+    true), so every force sees the same inertia and the overdamped balance
+    U = Ut + F_contact/beta does not depend on m_a. Without that scaling
+    (v0.5.1) a sub-step force was balanced by a drag (m + m_a)/m too weak:
+    a point particle settling onto a wall under lubrication was 18%
+    (1 + rho_f/(2 rho_p)) too slow. The sub-step is limited to
     beta dt_s/m <= dragDampingCourant (default 0.1) whenever the table is
     not empty, also without contacts.
 \*---------------------------------------------------------------------------*/
@@ -30,6 +37,10 @@ namespace contactDrag
     {
         scalar beta;
         vector U;
+        //- Inertia ratio m/(m + m_a) applied to the sub-step (contact and
+        //  liquid-phase) forces, so that they accelerate the particle with
+        //  its added mass like the drag does (1: v0.5.1 behaviour)
+        scalar fm = 1;
     };
 
     typedef HashTable<entry, labelPair, labelPair::hasher> tableType;

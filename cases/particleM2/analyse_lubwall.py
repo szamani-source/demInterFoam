@@ -25,8 +25,8 @@ for c in sys.argv[2:]:
     beta = 3*np.pi*mu*P['d']
     vS = W/beta
     m = h > 0
-    ax.loglog(h[m]/R, -w[m]/vS, '.', ms=3, label=os.path.basename(c))
-hh = np.geomspace(1e-3, 3, 200)
+    ax.loglog(h[m]/R, -w[m]/vS, '.', ms=3, label=P.get('label', os.path.basename(c)))
+hh = np.geomspace(1e-2, 3, 200)
 lub = np.where(hh < 0.5, 6*np.pi*mu*R**2*(1/np.maximum(hh*R, 0.01*R) - 1/(0.5*R)), 0)
 ax.loglog(hh, beta/(beta + lub), 'k-', lw=1, label='model: Stokes + lubrication')
 ax.loglog(hh, [1/brenner(R, x*R) for x in hh], 'k--', lw=1, label='Brenner 1961 exact')

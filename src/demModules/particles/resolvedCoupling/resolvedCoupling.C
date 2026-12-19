@@ -421,6 +421,10 @@ Foam::resolvedCoupling::resolvedCoupling
     // Drag in the DEM sub-steps (milestone M2, default off; needs
     // implicitDrag), see contactDrag.H
     contactDrag_ = dict_.getOrDefault<bool>("contactDrag", false);
+    // Sub-step contact/liquid forces see the added mass too (see
+    // contactDrag.H); false reproduces v0.5.1
+    contactDragAddedMass_ =
+        dict_.getOrDefault<bool>("contactDragAddedMass", true);
     if (contactDrag_ && !implicitDrag_)
     {
         FatalIOErrorInFunction(dict_)
@@ -698,7 +702,8 @@ void Foam::resolvedCoupling::moveParticles()
                     contactDrag::entry
                     {
                         beta*p.mass()/me,
-                        (F + beta*p.U())/beta
+                        (F + beta*p.U())/beta,
+                        contactDragAddedMass_ ? p.mass()/me : 1.0
                     }
                 );
             }
