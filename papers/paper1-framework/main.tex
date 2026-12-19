@@ -122,8 +122,8 @@ With a fixed time step, a resolved case on four processors differs from serial b
 %======================================================================
 \section{Verification}\label{sec:verification}
 \subsection{Settling sphere}
-Resolved settling against ten Cate et al.\ case E4 \cite{tenCate2002} (\cref{fig:tencate}). At density ratio 1.17 the explicit coupling is unstable unless the virtual-mass term of Schwarz et al.\ \cite{Schwarz2015} is used (\texttt{virtualMassCoeff 1}). The peak speed against the measured \SI{0.1222}{m/s} is $-10.9\%$ at $d/h=6$ and $-4.1\%$ at $d/h=9$, converging with resolution.
-\gap{d/h 12 result (running); an earlier forcing gave a seemingly mesh-independent 0.121 m/s because it under-predicted drag: say so briefly or drop}
+Resolved settling against ten Cate et al.\ case E4 \cite{tenCate2002} (\cref{fig:tencate}). At density ratio 1.17 the explicit coupling is unstable unless the virtual-mass term of Schwarz et al.\ \cite{Schwarz2015} is used (\texttt{virtualMassCoeff 1}). The peak speed against the measured \SI{0.1222}{m/s} is $-10.9\%$ at $d/h=6$, $-4.1\%$ at $d/h=9$ and $-5.0\%$ (\SI{0.1161}{m/s}) at $d/h=12$: the result is mesh-converged within 1\% at 4--5\% below experiment.
+\gap{explain the converged 4--5\% deficit in E4 peak speed: force blending at Re 32 or probe distance?}
 \begin{figure}[t]\centering\includegraphics[width=0.7\textwidth]{figures/verification/fig_tencate.pdf}
 \caption{Settling sphere, case E4 of ten Cate et al.\ \cite{tenCate2002}.}\label{fig:tencate}\end{figure}
 
@@ -195,7 +195,7 @@ The unresolved model cannot move the surrounding liquid for a single large parti
 \gap{write after results are final}
 
 \section*{Code availability}
-\gap{repository URL, licence (GPLv3 as an OpenFOAM derivative), archived version DOI, release tag}
+Results in this paper were produced with demInterFoam v0.6.0 (branch \texttt{release/v0.6.0}, commit 89baf37). \gap{public repository URL, licence (GPLv3 as an OpenFOAM derivative), archived version DOI}
 
 \bibliographystyle{elsarticle-num}
 \bibliography{../common/refs}

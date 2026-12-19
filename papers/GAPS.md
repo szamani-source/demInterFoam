@@ -14,7 +14,7 @@ Generated from the `\gap{}` marks in the drafts (2026-12-19). Each line is a mis
 - [ ] **Unresolved coupling**: equations of the sub-cell capillary force and its check (receding-surface capture test: particle rides at 1.298 um vs R cos 30 = 1.299 um)
 - [ ] **Switch between regimes**: does a particle ever change regime during a run (refinement, shrinking)? If yes, show conservation across the switch; compare the sharp switch with the three-tier scheme of Lai et al. (resolved above 8, semi-resolved 1/3-8)
 - [ ] **Parallel and periodic consistency**: also cite the 3-processor and 4-slab checks
-- [ ] **Settling sphere**: d/h 12 result (running); an earlier forcing gave a seemingly mesh-independent 0.121 m/s because it under-predicted drag: say so briefly or drop
+- [ ] **Settling sphere**: explain the converged 4--5\% deficit in E4 peak speed: force blending at Re 32 or probe distance?
 - [ ] **Water entry: body-fitted vs resolved vs unresolved**: with slip a smaller cavity still forms; does it vanish at finer resolution or with a slip length matched to experiment?
 - [ ] **Bubbling column**: no reference data for this case: it is a demonstration, not a validation; consider an experimental particle-laden column instead
 - [ ] **Bed formation**: a decisive packing test needs a taller bed and rolling resistance in the DEM
@@ -22,7 +22,7 @@ Generated from the `\gap{}` marks in the drafts (2026-12-19). Each line is a mis
 - [ ] **Bed formation**: coarse-graining not yet applied to the sub-cell capillary force (scales with $l$, should be $l^2$), Brownian motion and the liquid forces of Part 2; needed before Part 3 uses CG-DEM on drops
 - [ ] **Performance**: scaling to 16--32 cores on a larger machine; memory leak of plicRDF in parallel (about 100 MB per step) and the workaround
 - [ ] **Conclusions**: write after results are final
-- [ ] **Code availability**: repository URL, licence (GPLv3 as an OpenFOAM derivative), archived version DOI, release tag
+- [ ] **Code availability**: public repository URL, licence (GPLv3 as an OpenFOAM derivative), archived version DOI
 
 ## Paper 2: physics modules (9)
 
