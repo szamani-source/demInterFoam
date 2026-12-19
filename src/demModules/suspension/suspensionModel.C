@@ -47,6 +47,7 @@ Foam::suspensionModel::suspensionModel
     nRZ_(dict_.getOrDefault<scalar>("nRZ", 4.65)),
     D0_(dict_.getOrDefault<scalar>("D0", 1e-7)),
     beta_(dict_.getOrDefault<scalar>("beta", 3)),
+    DBrownian_(dict_.getOrDefault<scalar>("DBrownian", 0)),
     packEps_(dict_.getOrDefault<scalar>("packEps", 0.01)),
     viscosity_(dict_.getOrDefault<bool>("viscosity", true)),
     etaIntr_(dict_.getOrDefault<scalar>("etaIntr", 2.5)),
@@ -130,7 +131,8 @@ Foam::suspensionModel::suspensionModel
     }
     cS_.oldTime();
     Info<< "suspension (continuum): cMax " << cMax_ << " u0 " << u0_
-        << " nRZ " << nRZ_ << " D0 " << D0_ << " viscosity " << viscosity_
+        << " nRZ " << nRZ_ << " D0 " << D0_ << " DBrownian " << DBrownian_
+        << " viscosity " << viscosity_
         << endl;
 }
 
@@ -220,7 +222,7 @@ void Foam::suspensionModel::correct
         forAll(Dp, celli)
         {
             const scalar r = max(cS_[celli], 0.0)/cMax_;
-            Dp[celli] = D0_*pow(r, beta_)/max(1 - r, packEps_);
+            Dp[celli] = DBrownian_ + D0_*pow(r, beta_)/max(1 - r, packEps_);
             hind[celli] = pow(max(1 - cS_[celli], 0.0), nRZ_);
         }
         Dp.correctBoundaryConditions();
