@@ -274,6 +274,7 @@ int main(int argc, char *argv[])
         coupling.info();
         coupling.logEnergy(U);
 
+        coupling.writeState();
         runTime.write();
 
         runTime.printExecutionTime(Info);

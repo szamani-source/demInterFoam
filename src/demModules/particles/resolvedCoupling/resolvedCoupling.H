@@ -647,6 +647,14 @@ private:
 
         void gatherParticles();
 
+        //- Restart state (restartState.C): read <time>/uniform/
+        //  resolvedCouplingState if present (constructor), and the
+        //  particle order it was written in, to remap the per-particle
+        //  lists on the first gather
+        void readState();
+        List<labelPair> restartKeys_;
+        void remapRestartLists();
+
         static labelPair key(label procId, label id)
         {
             return labelPair(procId, id);
@@ -850,6 +858,14 @@ public:
 
         //- Write particle force log line
         void info() const;
+
+        //- Write the coupling state that is not a field or a particle
+        //  property (stored forces, interior momentum, reference liquid
+        //  volume, lagged point-particle terms) to
+        //  <time>/uniform/resolvedCouplingState at write times, so that
+        //  a restart continues the run as if uninterrupted
+        //  (writeRestartState, default true)
+        void writeState() const;
 
         //- Set the advection fluxes used for the face volume fractions
         //- VOF transport across the particle surface: on faces where

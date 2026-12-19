@@ -498,6 +498,8 @@ Foam::resolvedCoupling::resolvedCoupling
     // constant/particleHeatProperties
     heat_ = particleHeat::New(mesh_);
     stModel_ = variableSurfaceTension::New(mesh_, sigma_);
+
+    readState();
 }
 
 
@@ -577,6 +579,8 @@ void Foam::resolvedCoupling::gatherParticles()
     }
 
     particles_.transfer(parts);
+
+    remapRestartLists();
 }
 
 
