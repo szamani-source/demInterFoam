@@ -7,3 +7,4 @@
 - Paper 3: four-method drying drop, crust structure and shell packing, hot stream with and without Marangoni.
 - 48 gaps listed in GAPS.md.
 - 2026-12-19 07:24 UTC: Paper 3: new section 'From 3D simulations to a morphology prediction' (M6 reduced 1D model v1: calibration to 3D test 2, verification, Monte Carlo of 2000 silica drops: buckled 65%, dense 24%, hollow 11%). Figures calibration_fit.png, spray_drying_silica.png. 4 new gaps.
+- 2026-12-19 09:02 UTC: Paper 1: hindered settling and bed sections rewritten with front B results (CG kernel-width finding, l=4, MP-PIC both stress laws, Srivastava-Sundaresan closes over-packing 0.57). New 4-method settling figure. Gaps closed: MP-PIC/continuum on fig, SS stress, CG scaling check. New gap: CG scaling of capillary/Brownian/liquid forces.
