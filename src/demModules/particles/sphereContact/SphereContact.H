@@ -83,6 +83,11 @@ Description
         rupture at h = (1 + theta/2) Vb^1/3 (Lian et al. 1993):
             F = 2 pi (2 Rs) sigma cos(theta)/(1 + h/(2 d)),
             d = h/2 (sqrt(1 + 2 Vb/(pi 2 Rs h^2)) - 1)
+        (bridgeModel rabinovich, default), or the toroidal approximation at
+        fixed volume (bridgeModel toroidal, recommended: see
+        toroidalBridge()). Checked against the exact Young-Laplace bridge
+        (cases/particleM2/bridge_yl.py): the default overestimates the
+        contact force by 10-85%; rupture gap within 0-12%.
     Example:
         liquidForces
         {
@@ -95,6 +100,7 @@ Description
             relativePermittivity 78.5;  doubleLayerCutoff 6;  // Debye lengths
             liquidBridge    true;  sigma 0.072; bridgeContactAngle 30;
             bridgeVolume 0.01;  bridgeAlphaMin 1e-3;
+            bridgeModel     toroidal;        // default rabinovich
         }
 
 \*---------------------------------------------------------------------------*/
@@ -117,6 +123,8 @@ Description
 #include "cyclicPolyPatch.H"
 #include "symmetryPlanePolyPatch.H"
 #include "periodicImages.H"
+#include "PstreamBuffers.H"
+#include "treeBoundBox.H"
 #include "volFields.H"
 #include "unitConversion.H"
 #include "constants.H"
@@ -153,6 +161,15 @@ class SphereContact
         periodicImages periodic_;
         autoPtr<indexedOctree<treeDataFace>> procTreePtr_;
 
+        //- Bounding box of every processor's mesh (all processors), for
+        //  the neighbour-only ghost exchange
+        List<treeBoundBox> procBb_;
+
+        //- Global largest diameter of the current step, set by
+        //  nSubCycles() and reused by the collide() calls of its sub-steps
+        //  (saves two global reductions per sub-step)
+        mutable scalar dMaxStep_ = -1;
+
         //- Referred (ghost) parcel from another processor
         struct Ghost
         {
@@ -188,6 +205,7 @@ class SphereContact
             bool bridge = false;
             scalar sigma = 0.072, cosTh = 1, theta = 0, Vfrac = 0.01,
                 bridgeAlphaMin = 1e-3;
+            bool toroidal = false;      // bridgeModel toroidal
         };
         LiquidForces lf_;
 
@@ -266,6 +284,12 @@ class SphereContact
             wallSurf_.reset(new triSurface(List<labelledTri>(gt), pointField(gp)));
             wallSearch_.reset(new triSurfaceSearch(wallSurf_()));
 
+            // Mesh bounds of every processor (the mesh does not move)
+            procBb_.setSize(Pstream::nProcs());
+            procBb_[Pstream::myProcNo()] =
+                mesh.nPoints() ? treeBoundBox(mesh.points()) : treeBoundBox();
+            Pstream::allGatherList(procBb_);
+
             procTreePtr_.clear();
             if (procFaces_.size())
             {
@@ -291,10 +315,6 @@ class SphereContact
             return wallSearch_().tree().findNearest(x, r2);
         }
 
-        //- Referred copies of the parcels that are within 'reach' of a
-        //  processor or cyclic face: unshifted copies from the other
-        //  processors, plus periodic images (all processors, this one
-        //  included) shifted by each period combination (collective call)
         //- Symmetry planes of the mesh (all processors) and their
         //  combinations
         void buildReflections()
@@ -353,6 +373,102 @@ class SphereContact
             return m;
         }
 
+        //- Images of a box: the box itself (identity) when withSelf, its
+        //  periodic shifts and its mirror images (corner-wise bounds)
+        List<treeBoundBox> boxImages
+        (
+            const treeBoundBox& bb,
+            const bool withSelf
+        ) const
+        {
+            DynamicList<treeBoundBox> out;
+            if (withSelf) out.append(bb);
+            for (const vector& sh : periodic_.shifts())
+            {
+                out.append(treeBoundBox(bb.min() + sh, bb.max() + sh));
+            }
+            for (const List<Pair<vector>>& r : reflections_)
+            {
+                const pointField c(bb.points());
+                treeBoundBox m(boundBox::invertedBox);
+                for (point x : c)
+                {
+                    for (const Pair<vector>& pl : r)
+                    {
+                        const vector& n = pl.second();
+                        x -= 2*((x - pl.first()) & n)*n;
+                    }
+                    m.add(x);
+                }
+                out.append(m);
+            }
+            return List<treeBoundBox>(std::move(out));
+        }
+
+        //- True when a point (or one of its images) can be within 'reach'
+        //  of processor q's mesh
+        bool reaches
+        (
+            const point& x,
+            const label q,
+            const scalar reach
+        ) const
+        {
+            treeBoundBox bb(procBb_[q]);
+            if (!bb.good()) return false;
+            bb.grow(1.01*reach + SMALL);
+            if (q != Pstream::myProcNo() && bb.contains(x)) return true;
+            for (const vector& sh : periodic_.shifts())
+            {
+                if (bb.contains(x + sh)) return true;
+            }
+            for (const List<Pair<vector>>& r : reflections_)
+            {
+                point m(x);
+                for (const Pair<vector>& pl : r)
+                {
+                    const vector& n = pl.second();
+                    m -= 2*((m - pl.first()) & n)*n;
+                }
+                if (bb.contains(m)) return true;
+            }
+            return false;
+        }
+
+        //- Processors whose mesh (or an image of it) comes within 'reach'
+        //  of this processor's mesh, or the other way round: the same,
+        //  symmetric answer on every processor (global boxes, global reach)
+        labelList ghostNeighbours(const scalar reach) const
+        {
+            const label me = Pstream::myProcNo();
+            auto near = [&](const label a, const label b)
+            {
+                if (!procBb_[a].good() || !procBb_[b].good()) return false;
+                treeBoundBox bb(procBb_[b]);
+                bb.grow(1.01*reach + SMALL);
+                for (const treeBoundBox& ia : boxImages(procBb_[a], a != b))
+                {
+                    if (ia.overlaps(bb)) return true;
+                }
+                return false;
+            };
+            DynamicList<label> out;
+            forAll(procBb_, q)
+            {
+                if (q != me && (near(me, q) || near(q, me))) out.append(q);
+            }
+            return labelList(std::move(out));
+        }
+
+        //- Referred copies of the parcels within 'reach' of a processor or
+        //  cyclic face: unshifted copies from the other processors, plus
+        //  periodic and mirror images (this processor's parcels included).
+        //  Neighbour-only exchange: a parcel goes only to the processors
+        //  whose mesh it (or one of its images) can reach, by point-to-point
+        //  messages between neighbouring processors (no global gather).
+        //  The ghosts that are dropped cannot touch any parcel of the
+        //  receiver, and the kept ones arrive in the same order as with a
+        //  global gather, so the forces are bit-identical to it.
         std::vector<Ghost> gatherGhosts(const scalar reach) const
         {
             std::vector<Ghost> out;
@@ -360,7 +476,14 @@ class SphereContact
             {
                 return out;
             }
+            const label nS = 15;
+            const label me = Pstream::myProcNo();
+            const labelList nbrs
+            (
+                Pstream::parRun() ? ghostNeighbours(reach) : labelList()
+            );
             DynamicList<scalar> mine;
+            List<DynamicList<scalar>> send(Pstream::nProcs());
             for (const auto& p : this->owner())
             {
                 if (!procTreePtr_) break;
@@ -368,6 +491,7 @@ class SphereContact
                     procTreePtr_->findNearest(p.position(), sqr(reach));
                 if (!h.hit()) continue;
                 const vector om(p.omega());
+                const label j0 = mine.size();
                 mine.append(p.position().x()); mine.append(p.position().y());
                 mine.append(p.position().z());
                 mine.append(p.U().x()); mine.append(p.U().y()); mine.append(p.U().z());
@@ -376,11 +500,36 @@ class SphereContact
                 mine.append(scalar(p.origProc())); mine.append(scalar(p.origId()));
                 mine.append(p.active() ? 0 : 1);
                 mine.append(alphaAt(p));
+                for (const label q : nbrs)
+                {
+                    if (reaches(p.position(), q, reach))
+                    {
+                        for (label k = 0; k < nS; ++k)
+                        {
+                            send[q].append(mine[j0 + k]);
+                        }
+                    }
+                }
             }
+
             List<scalarList> all(Pstream::nProcs());
-            all[Pstream::myProcNo()] = mine;
-            Pstream::allGatherList(all);
-            const label nS = 15;
+            if (Pstream::parRun())
+            {
+                PstreamBuffers pBufs(UPstream::commsTypes::nonBlocking);
+                for (const label q : nbrs)
+                {
+                    UOPstream os(q, pBufs);
+                    os << scalarList(send[q]);
+                }
+                pBufs.finishedNeighbourSends(nbrs);
+                for (const label q : nbrs)
+                {
+                    UIPstream is(q, pBufs);
+                    is >> all[q];
+                }
+            }
+            all[me] = mine;
+
             forAll(all, proci)
             {
                 const scalarList& l = all[proci];
@@ -396,7 +545,7 @@ class SphereContact
                     g.id = label(std::lround(l[j+12]));
                     g.fixed = (l[j+13] > 0.5);
                     g.a = l[j+14];
-                    if (proci != Pstream::myProcNo())
+                    if (proci != me)
                     {
                         out.push_back(g);
                     }
@@ -592,6 +741,56 @@ class SphereContact
             return r;
         }
 
+        //- Pendular bridge between two equal spheres (radius Rb, gap h,
+        //  volume Vb, contact angle th) in the toroidal approximation
+        //  (meridian = circular arc; Lian et al. 1993, Willett et al. 2000):
+        //  the half-filling angle phi follows from the fixed volume
+        //  (bisection on the closed-form arc volume), the force from the
+        //  gorge method F/sigma = pi y0 (1 + y0/r1). Within ~3% of the exact
+        //  Young-Laplace force at contact and ~7% up to 0.8 of the rupture
+        //  gap (cases/particleM2/bridge_yl.py), where the closed form of
+        //  Rabinovich et al. (2005) without its filling-angle term
+        //  overestimates the contact force by 10-85% (bridge volume
+        //  0.1-5%, theta 10-50 deg). Returns 0 when no bridge fits.
+        static scalar toroidalBridge
+        (
+            const scalar h,
+            const scalar Rb,
+            const scalar Vb,
+            const scalar th
+        )
+        {
+            const scalar pi = constant::mathematical::pi;
+            const scalar s = 0.5*max(h, scalar(0));
+            scalar y0 = 0, r1 = 0;
+            auto vol = [&](const scalar phi)
+            {
+                r1 = (Rb*(1 - Foam::cos(phi)) + s)/Foam::cos(phi + th);
+                y0 = Rb*Foam::sin(phi) - r1*(1 - Foam::sin(phi + th));
+                const scalar a = y0 + r1;
+                const scalar xc = s + Rb*(1 - Foam::cos(phi));
+                const scalar x = min(xc, r1);
+                const scalar I =
+                    a*a*x
+                  - a*(x*Foam::sqrt(max(r1*r1 - x*x, scalar(0)))
+                     + r1*r1*Foam::asin(min(x/r1, scalar(1))))
+                  + r1*r1*x - x*x*x/3;
+                const scalar c = Rb*(1 - Foam::cos(phi));
+                return 2*(pi*I - pi*c*c*(3*Rb - c)/3);
+            };
+            scalar lo = 1e-6;
+            scalar hi = min(0.5*pi - th - 1e-6, scalar(1.4));
+            if (hi <= lo || vol(hi) < Vb) return 0;
+            for (label it = 0; it < 60; ++it)
+            {
+                const scalar mid = 0.5*(lo + hi);
+                (vol(mid) < Vb ? lo : hi) = mid;
+            }
+            vol(0.5*(lo + hi));
+            if (y0 <= 0 || r1 <= 0) return 0;
+            return pi*y0*(1 + y0/r1);
+        }
+
         //- Short-range liquid-phase force on body 1 (and torques on 1, 2)
         //  for a pair at gap h >= 0 (0 in contact); see the class notes
         void liquidForce
@@ -683,13 +882,21 @@ class SphereContact
                 const scalar hRup = (1 + 0.5*lf_.theta)*Foam::cbrt(Vb);
                 if (h < hRup)
                 {
-                    scalar Fb = 2*pi*Rb*lf_.sigma*lf_.cosTh;
-                    if (h > VSMALL)
+                    scalar Fb = 0;
+                    if (lf_.toroidal)
                     {
-                        const scalar d =
-                            0.5*h
-                           *(Foam::sqrt(1 + 2*Vb/(pi*Rb*sqr(h))) - 1);
-                        Fb /= (1 + h/(2*max(d, VSMALL)));
+                        Fb = lf_.sigma*toroidalBridge(h, Rb, Vb, lf_.theta);
+                    }
+                    else
+                    {
+                        Fb = 2*pi*Rb*lf_.sigma*lf_.cosTh;
+                        if (h > VSMALL)
+                        {
+                            const scalar d =
+                                0.5*h
+                               *(Foam::sqrt(1 + 2*Vb/(pi*Rb*sqr(h))) - 1);
+                            Fb /= (1 + h/(2*max(d, VSMALL)));
+                        }
                     }
                     Fn += Fb;
                 }
@@ -738,6 +945,16 @@ class SphereContact
                 lf_.Vfrac = d.getOrDefault<scalar>("bridgeVolume", 0.01);
                 lf_.bridgeAlphaMin =
                     d.getOrDefault<scalar>("bridgeAlphaMin", 1e-3);
+                // rabinovich (default, v0.4.0) | toroidal
+                const word bm =
+                    d.getOrDefault<word>("bridgeModel", "rabinovich");
+                if (bm != "rabinovich" && bm != "toroidal")
+                {
+                    FatalIOErrorInFunction(d)
+                        << "bridgeModel " << bm
+                        << ": rabinovich or toroidal" << exit(FatalIOError);
+                }
+                lf_.toroidal = (bm == "toroidal");
             }
             Info<< "sphereContact: liquidForces lubrication " << lf_.lub
                 << " vanDerWaals " << lf_.vdw << " doubleLayer " << lf_.edl
@@ -907,6 +1124,7 @@ public:
             dMaxAll = max(dMaxAll, p.d());
         }
         reduce(dMaxAll, maxOp<scalar>());
+        dMaxStep_ = dMaxAll;
         const scalar lr = liquidRange(0.5*dMaxAll);
         for (const auto* p1 : ps)
         {
@@ -1029,9 +1247,15 @@ public:
 
         // Liquid-phase forces: range beyond contact and the liquid fraction
         // at each parcel
-        scalar dMaxL = 0;
-        for (const auto* p : ps) dMaxL = max(dMaxL, p->d());
-        reduce(dMaxL, maxOp<scalar>());
+        // Global largest diameter: from nSubCycles() of this step (the
+        // diameters do not change within a step), else reduced here
+        scalar dMaxL = dMaxStep_;
+        if (dMaxL < 0)
+        {
+            dMaxL = 0;
+            for (const auto* p : ps) dMaxL = max(dMaxL, p->d());
+            reduce(dMaxL, maxOp<scalar>());
+        }
         const scalar lr = liquidRange(0.5*dMaxL);
         std::unordered_map<const void*, scalar> aP;
         if (lf_.active)
@@ -1101,9 +1325,7 @@ public:
         // Real-referred pairs: force on the real parcel only
         if (particleContacts_)
         {
-            scalar dMax = 0;
-            for (const auto* p : ps) dMax = max(dMax, p->d());
-            reduce(dMax, maxOp<scalar>());
+            const scalar dMax = dMaxL;
             const std::vector<Ghost> gs = gatherGhosts(dMax + lr);
             forGhostPairs
             (
@@ -1217,6 +1439,8 @@ public:
                 if (!it.good()) continue;
                 const scalar b = it.val().beta;
                 const scalar bI = b/(1 + b*dtS/p.mass());
+                // Contact and liquid-phase forces accelerate m + m_a
+                p.f() *= it.val().fm;
                 p.f() -= bI*(p.U() - it.val().U);
             }
         }

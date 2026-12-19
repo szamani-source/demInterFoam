@@ -345,6 +345,8 @@ private:
 
         //- Drag inside the DEM sub-steps (contactDrag, default off)
         bool contactDrag_;
+        //- Scale the sub-step contact forces by m/(m + m_a) (contactDrag)
+        bool contactDragAddedMass_ = true;
 
         //- Brownian force on point particles (brownianMotion, default
         //  off); temperature from the particle heat module if on, else
