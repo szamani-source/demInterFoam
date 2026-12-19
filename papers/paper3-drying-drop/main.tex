@@ -67,6 +67,40 @@ With the droplet held in air at \SI{423}{K} and \SI{1}{m/s}, the gas shear sweep
 \subsection{Comparison with experiments}
 \gap{Nesic and Vodnik silica droplets (101 and 178 C): drying curve and temperature; Archer et al.\ levitated colloidal droplets: particle density vs Peclet. No experimental comparison yet; this is the main missing piece}
 
+\section{From 3D simulations to a morphology prediction}
+\label{sec:reduced}
+The 3D runs cost hours per drop, so they cannot cover the spread of drop sizes, loadings and gas conditions in a spray dryer. Following the structure of Handscomb et al.~\cite{Handscomb2009} and the reduced single-drop model of Tran et al.~\cite{Tran2017}, we use the 3D results to calibrate a 1D model that runs in \SI{0.07}{s} per drop. The solids fraction is advected and diffused radially in the shrinking drop with a collective diffusivity $D_0=D_\mathrm{B}+\kappa/(8\,\mathrm{Pe}_\mathrm{mix})$, where $\mathrm{Pe}_\mathrm{mix}$ stands for all mixing the 1D model does not resolve. The skin locks when the solids fraction averaged over the outer particle diameter reaches $\phi_c$; afterwards the shell is rigid, core solids filter onto it and a dry crust grows inward, with vapour diffusing through it as $D\varepsilon^{1.5}$. A hollow shell is called buckled when its skin at locking is thinner than $0.28R$, the onset of Tsapis et al.~\cite{Tsapis2005}.
+
+\paragraph{Verification} The wet-bulb temperature in dry air at \SI{150}{\celsius} is \SI{37.1}{\celsius}; the low-Peclet and sweep limits are reproduced within 0.5\% and 0.3\%; solids are conserved to $10^{-8}$; doubling the grid changes the lock radius by less than 0.5\%.
+
+\paragraph{Calibration} Fitting four parameters to the explicit-DEM runs at solids fractions 0.10, 0.20 and 0.25 gives $\mathrm{Pe}_\mathrm{mix}=28$, $\phi_c=0.613$, $\phi_\mathrm{shell}=0.603$ and $c_\mathrm{edge}=0.64$ (Table~\ref{tab:calib}, Fig.~\ref{fig:calib}). The lock time (\SI{2.645}{ms} vs \SI{2.652}{ms} in 3D) and drying time (\SI{3.58}{ms} vs \SI{3.69}{ms}) were not fitted. The 3D runs sit close to the sweep limit: the receding surface collects particles faster than they mix.
+
+\begin{table}[h]\centering\small
+\caption{Shell radii, 3D explicit DEM vs calibrated 1D model.}\label{tab:calib}
+\begin{tabular}{lcc}\toprule
+Solids fraction & outer $R/R_0$ 3D / 1D & inner $R/R_0$ 3D / 1D\\\midrule
+0.10 & 0.680 / 0.661 & 0.416 / 0.387\\
+0.20 & 0.795 / 0.801 & 0.434 / 0.449\\
+0.25 & 0.831 / 0.846 & 0.437 / 0.451\\\bottomrule
+\end{tabular}\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.85\linewidth]{figures/calibration_fit.png}
+\caption{Calibration of the 1D model against the 3D runs.}\label{fig:calib}
+\end{figure}
+
+\paragraph{Monte Carlo} For 2000 silica drops at real properties (median radius \SI{25}{\micro m}, GSD 1.4; solids 0.03--0.25; particles 1--5~\si{\micro m}; air 100--200~\si{\celsius}), the most likely grain is a buckled shell (65\%, 95\% interval 63--67\%), then dense (24\%) and hollow rigid shells (11\%); none boils (Fig.~\ref{fig:mc}). Hollow vs dense is set by the particle diameter (rank correlation $-0.63$), $\phi_c$ ($-0.51$) and drop radius ($+0.43$), that is by the number of particle diameters across the drop, and not by the gas temperature. A crust of micron particles is so permeable that the front stays below \SI{70}{\celsius} even in \SI{300}{\celsius} air; blown grains need dissolved solids.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.9\linewidth]{figures/spray_drying_silica.png}
+\caption{Morphology probabilities for spray-dried silica suspension drops from the calibrated 1D model.}\label{fig:mc}
+\end{figure}
+
+\gap{calibrated at one condition only (still air, 150 C, F = 50): add M3 real-property and Peclet-sweep runs to the targets}
+\gap{3D crust lock forbids buckling, so the buckled branch rests on Tsapis et al.\ only; a 3D shell-mechanics check or experiment is needed}
+\gap{dense probability is sensitive to $\phi_c$, fitted close to $\phi_\mathrm{max}=0.64$: show sensitivity}
+\gap{decide: keep this section in Part 3 or move it to a Part 4 (Drying Technology)}
+
 \section{Which method where}
 \gap{accuracy vs cost map over Peclet number and particle count, combining Part 1 settling results with this drop}
 

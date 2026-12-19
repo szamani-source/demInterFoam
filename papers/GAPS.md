@@ -42,7 +42,7 @@ Generated from the `\gap{}` marks in the drafts (2026-12-19). Each line is a mis
 - [ ] **Parallel consistency**: cost: parallel lubrication was about 40x slower (global ghost exchange); needs a neighbour-only exchange before production
 - [ ] **Conclusions**: write after results are final
 
-## Paper 3: drying drop (14)
+## Paper 3: drying drop (18)
 
 - [ ] **Front matter**: author names
 - [ ] **Front matter**: affiliation
@@ -56,6 +56,10 @@ Generated from the `\gap{}` marks in the drafts (2026-12-19). Each line is a mis
 - [ ] **Drop in a hot stream**: 10 cells/R shell runs with Marangoni on/off (running 19 Dec) replace the 5 cells/R stream result; report shell thickness vs polar angle and mid-shell packing
 - [ ] **Drop in a hot stream**: last ~1 ms of the held-drop run unreliable (holding acceleration 3e5 m/s2): moving-frame alternative?
 - [ ] **Comparison with experiments**: Nesic and Vodnik silica droplets (101 and 178 C): drying curve and temperature; Archer et al.\ levitated colloidal droplets: particle density vs Peclet. No experimental comparison yet; this is the main missing piece
+- [ ] **From 3D simulations to a morphology prediction**: calibrated at one condition only (still air, 150 C, F = 50): add M3 real-property and Peclet-sweep runs to the targets
+- [ ] **From 3D simulations to a morphology prediction**: 3D crust lock forbids buckling, so the buckled branch rests on Tsapis et al.\ only; a 3D shell-mechanics check or experiment is needed
+- [ ] **From 3D simulations to a morphology prediction**: dense probability is sensitive to $\phi_c$, fitted close to $\phi_\mathrm{max}=0.64$: show sensitivity
+- [ ] **From 3D simulations to a morphology prediction**: decide: keep this section in Part 3 or move it to a Part 4 (Drying Technology)
 - [ ] **Which method where**: accuracy vs cost map over Peclet number and particle count, combining Part 1 settling results with this drop
 - [ ] **Conclusions**: write after results are final
 
