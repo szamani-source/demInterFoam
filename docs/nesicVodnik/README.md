@@ -89,8 +89,44 @@ everything else kept, the times that matter change as follows:
 
 ## Results
 
-(filled in below as runs finish)
+### Gas side: grid and F check (101 C, 0.4 s real, `gas_side.py`)
 
-## Cost of production runs (M3 sizing)
+Sh from the evaporation rate, Nu from the energy balance of the drop, against Ranz-Marshall (RM) at Re 183, Sc 0.60,
+Pr 0.71 (RM Sh 8.84, Nu 9.25; Whitaker Nu 8.41):
 
-See the section "Run sizing" below.
+| cells per radius | 6 | 8 | 12 | 16 | 8 at F = 10 |
+|---|---|---|---|---|---|
+| Sh | 8.25 | 8.21 | 7.94 | 8.25 | 8.49 |
+| Nu | 7.44 | 7.53 | 7.70 | 8.05 | 7.41 |
+
+- Sh is grid-converged and 7% below RM (RM is known to run high at Re ~ 200).
+- Nu is still climbing at 16 cells/R. The thermal boundary layer (~0.16 mm, Pr > Sc) is only 1.5-2.7 cells thick.
+  At 8 cells/R the heat reaching the drop is ~19% low against RM, so the drop settles ~4 K below the psychrometric
+  wet bulb (~32.5 C) and evaporates ~20% slower (lower vapour pressure at the surface).
+- F = 10 and F = 100 give the same Sh and Nu within 3%: the drying acceleration leaves the gas side alone, as argued above.
+
+## Run sizing (M3 and M4 production)
+
+Measured costs on this 4-core container:
+- Test 2 (50 um drop, octant, 5 cells/R, rho/50 and sigma 0.002): about 900 CPU s per simulated ms, ~1 CPU-h per run
+  (fluid dominates; DEM, CG-DEM and MP-PIC cost the same).
+- Nesic-Vodnik 101 C (quarter stream domain, 8 cells/R, 24.7k cells, F 100): 0.073 s per step on 4 cores,
+  dt 4.8e-6 s (capillary limit), 0.9 s simulated = 189k steps = 3.6 h wall, ~15 CPU-h.
+
+The capillary limit dt ~ sqrt(rho_avg h^3 / (2 pi sigma)) sets the step. At real properties (F 1,
+sigma 0.072) test 2 gets dt about 15% larger than in the scaled run (rho/50 and sigma/36 nearly cancel). It needs
+the real drying time (~0.2 s to the end of the shell stage instead of 4 ms), so 43x the steps.
+Refining from 5 to 10 cells/R gives 8x the cells and 2.8x the steps.
+
+| run | CPU-h | wall on this 4-core container | wall on a 32-core machine |
+|---|---|---|---|
+| M3 test 2 real properties, 5 cells/R, 1 run | ~45 | ~12-15 h (in-turn babysitting) | ~6-8 h (octant has ~25k cells: 4-8 cores per run is the useful limit) |
+| M3 F sweep at real sigma, 5 cells/R (F 5, 20, 50) | ~20 + 10 + 6 | ~10 h | concurrent with the above |
+| M3 test 2 real properties, 10 cells/R, 1 run | ~1000 | ~10-12 days (not feasible) | ~40-45 h |
+| M4 Nesic-Vodnik, 12 cells/R (grid check), each temperature | ~90 | ~1 day | ~4 h |
+| M4 Nesic-Vodnik, 16 cells/R (gas boundary layer at Re 184 resolved by ~3 cells), each temperature | ~360 | ~4 days | ~14 h |
+
+**Verdict: the 16-32 core machine is needed for M3.** The 5 cells/R set (~80 CPU-h) can just about run here, but only as
+~1 day of in-turn runs that die if the session restarts. The 10 cells/R runs that Paper 3 needs (~1000 CPU-h), and the M4 grid
+convergence (~450 CPU-h per temperature at 12 + 16 cells/R), need 16-32 cores. That is ~2 days of wall time on 32 cores, against
+weeks here. 32 cores pays off mainly by running the M3 set concurrently (one F sweep + seeds = 6-8 jobs of 4 cores).
