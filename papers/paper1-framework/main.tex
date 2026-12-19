@@ -143,18 +143,18 @@ Twenty light (\SI{100}{kg/m^3}) and twenty steel \SI{2}{mm} beads in a bubbled w
 When particles are too many to track individually, the same solver offers (i) explicit DEM, (ii) coarse-grained DEM with ratio $l$ \cite{SakaiKoshizuka2009}, (iii) MP-PIC with a particle-pressure packing stress \cite{AndrewsORourke1996,Snider2001}, and (iv) a continuum suspension model (Kynch \cite{Kynch1952}). All share the fluid solver and the unresolved coupling.
 
 \subsection{Hindered settling}
-\SI{3}{\micro m} silica settles in water at solids fractions 0.01--0.3 (\cref{fig:hs}). Explicit DEM gives $u/u_0=0.97, 0.61, 0.35, 0.19$, inside the experimental band of Brzinski and Durian \cite{Brzinski2018} (Richardson--Zaki exponent 4.48--5.6 \cite{RichardsonZaki1954}). Coarse-grained DEM uses the Sakai--Koshizuka scaling \cite{SakaiKoshizuka2009}, as recommended by de Munck et al.\ \cite{deMunck2023}: the drag on a parcel is $l^3$ times the single-particle drag at diameter $d/l$. With $l=2$ and the default kernel width of three parcel diameters it settles too fast in dilute suspension ($u/u_0=1.17$ at $\phi=0.01$; 0.68, 0.38, 0.20 at 0.1--0.3). The excess comes from the kernel: widened to six parcel diameters, it gives 0.97, 0.61, 0.35, 0.18, matching explicit DEM. With $l=4$ it gives 1.01 at $\phi=0.01$ and 0.35 at 0.2. The kernel must therefore scale with the parcel, while the domain still spans several kernels. MP-PIC with either packing-stress law matches coarse-grained DEM at every fraction, because the stress does not act below $\phi\approx0.5$. The continuum model takes Richardson--Zaki $n=4.48$ as input; the free top speed of the bed test checks it (0.366 vs 0.368).
+\SI{3}{\micro m} silica settles in water at solids fractions 0.01--0.3 (\cref{fig:hs}). Explicit DEM gives $u/u_0=0.97, 0.61, 0.35, 0.19$, inside the experimental band of Brzinski and Durian \cite{Brzinski2018} (Richardson--Zaki exponent 4.48--5.6 \cite{RichardsonZaki1954}). Coarse-grained DEM uses the Sakai--Koshizuka scaling \cite{SakaiKoshizuka2009}, as recommended by de Munck et al.\ \cite{deMunck2023}: the drag on a parcel is $l^3$ times the single-particle drag at diameter $d/l$. With $l=2$ and the default kernel width of three parcel diameters it settles too fast in dilute suspension ($u/u_0=1.16\pm0.01$ at $\phi=0.01$; $0.69\pm0.03$, $0.37\pm0.01$, $0.20\pm0.01$ at 0.1--0.3, three seeds). The excess comes from the kernel: widened to six parcel diameters, it gives 0.97, 0.61, 0.35, 0.18, matching explicit DEM. With $l=4$ it gives 1.01 at $\phi=0.01$ and 0.35 at 0.2. The kernel must therefore scale with the parcel, while the domain still spans several kernels. MP-PIC with either packing-stress law matches coarse-grained DEM at every fraction, because the stress does not act below $\phi\approx0.5$. The continuum model takes Richardson--Zaki $n=4.48$ as input; the free top speed of the bed test checks it (0.366 vs 0.368).
 \begin{figure}[t]\centering\includegraphics[width=0.75\textwidth]{figures/hindered_settling_4methods.png}
 \caption{Hindered settling of \SI{3}{\micro m} silica: explicit DEM, coarse-grained DEM ($l=2,4$; two kernel widths), MP-PIC (two packing-stress laws) and the continuum model, against the Richardson--Zaki band.}\label{fig:hs}\end{figure}
-\gap{error bars / run-to-run spread}
+Run-to-run spread over three seeds is $\pm0.003$ to $\pm0.03$ (error bars in \cref{fig:hs}).
 
 \subsection{Bed formation}
-From $\phi_0=0.2$ under 1000 g in a \SI{150}{\micro m} column, all methods form a bed whose top ends at \SI{54}{\micro m} (\cref{tab:bed}). With the Harris--Crighton particle pressure \cite{HarrisCrighton1994,Snider2001} MP-PIC packs to 0.62, set by its close-packing parameter, the over-packing reported by Verma and Padding \cite{VermaPadding2020}. Replacing it with the Srivastava--Sundaresan frictional stress \cite{SrivastavaSundaresan2003}, with literature coefficients and no fitting, gives 0.57, equal to explicit DEM, at 2.6 times the cost because the stiff explicit stress makes parcels jitter and needs smaller steps. The continuum model gives 0.60 in seconds but needs a collective diffusivity $D_0\approx0.01\,u_0 d$.
+From $\phi_0=0.2$ under 1000 g in a \SI{150}{\micro m} column, all methods form a bed whose top ends at \SI{54}{\micro m} (\cref{tab:bed,fig:bed}). The explicit-DEM bed keeps compacting after its top arrives, by rearrangement rather than overlap: solids over bed height go from 0.56 at 45 ms to 0.60 at 60 ms and 0.61 at 69 ms. Compared at the same time (69 ms), all methods agree within about 0.05, which is also the spread between packing measures in a bed only 17 particle diameters tall. MP-PIC with the Harris--Crighton particle pressure \cite{HarrisCrighton1994,Snider2001} gives 0.62. The Srivastava--Sundaresan frictional stress \cite{SrivastavaSundaresan2003}, with literature coefficients and no fitting, gives the loosest bed (0.57), closest to the measured random loose packing of 0.55--0.60, at 2.6 times the cost of Harris--Crighton because its stiff explicit stress makes parcels jitter. The continuum model gives 0.60 in seconds but needs a collective diffusivity $D_0\approx0.01\,u_0 d$.
 \begin{table}[t]\centering
-\caption{Bed formation: accuracy and cost.}\label{tab:bed}
+\caption{Bed formation at 69 ms: accuracy and cost.}\label{tab:bed}
 \begin{tabular}{lccc}\toprule
 Method & bed packing & settling time [ms] & CPU time\\\midrule
-Explicit DEM & 0.57 & \gap{DEM settling time (run finishing)} & 6.1 h\\
+Explicit DEM & 0.61 & 42 & 5.2 h\\
 Coarse-grained DEM ($l=2$) & 0.60 & 45 & 12 min\\
 MP-PIC, Harris--Crighton & 0.62 & 43 & 18 min\\
 MP-PIC, Srivastava--Sundaresan & 0.57 & 43 & 47 min\\
@@ -162,6 +162,9 @@ Continuum (Kynch) & 0.60 & 43 & 14 s\\
 Measured (random loose packing) & 0.55--0.60 & -- & --\\\bottomrule
 \end{tabular}
 \end{table}
+\begin{figure}[t]\centering\includegraphics[width=0.75\textwidth]{figures/bed_formation.png}
+\caption{Bed formation from $\phi_0=0.2$: all five particle representations.}\label{fig:bed}\end{figure}
+\gap{a decisive packing test needs a taller bed and rolling resistance in the DEM}
 \gap{why 1000 g and 150 um: justify the acceleration and show it does not change packing}
 \gap{coarse-graining not yet applied to the sub-cell capillary force (scales with $l$, should be $l^2$), Brownian motion and the liquid forces of Part 2; needed before Part 3 uses CG-DEM on drops}
 

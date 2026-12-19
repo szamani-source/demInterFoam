@@ -2,7 +2,7 @@
 
 Generated from the `\gap{}` marks in the drafts (2026-12-19). Each line is a missing result, number or check.
 
-## Paper 1: framework (23)
+## Paper 1: framework (22)
 
 - [ ] **Front matter**: author names
 - [ ] **Front matter**: affiliation, address, e-mail, co-authors
@@ -19,8 +19,7 @@ Generated from the `\gap{}` marks in the drafts (2026-12-19). Each line is a mis
 - [ ] **Settling sphere**: figure for unresolved settling vs ODE
 - [ ] **Water entry: body-fitted vs resolved vs unresolved**: cavity regime: at 2 m/s the resolved hydrophilic sphere forms a cavity, which experiments \cite{Duez2007} do not show below about 7 m/s; needs dynamic contact angle or finer contact-line resolution, or must be stated as a limitation
 - [ ] **Bubbling column**: no reference data for this case: it is a demonstration, not a validation; consider an experimental particle-laden column instead
-- [ ] **Hindered settling**: error bars / run-to-run spread
-- [ ] **Bed formation**: DEM settling time (run finishing)
+- [ ] **Bed formation**: a decisive packing test needs a taller bed and rolling resistance in the DEM
 - [ ] **Bed formation**: why 1000 g and 150 um: justify the acceleration and show it does not change packing
 - [ ] **Bed formation**: coarse-graining not yet applied to the sub-cell capillary force (scales with $l$, should be $l^2$), Brownian motion and the liquid forces of Part 2; needed before Part 3 uses CG-DEM on drops
 - [ ] **Performance**: strong scaling 1--32 cores for one resolved and one unresolved case; cost per particle and per cell; memory leak of plicRDF in parallel (about 100 MB per step) and the workaround
