@@ -78,6 +78,36 @@ Figures in `/mnt/project-files/evaporation/`: `T1_two_layer_conduction.png`, `T2
 `M2_d2_law.png`, `M3_wet_bulb.png`, `M3b_wet_bulb_air_vapour.png`, `M4_stream_fields.png`, `M5_stream_vs_correlations.png`,
 `P1_serial_vs_parallel.png`.
 
+## Mesh convergence of the Sherwood number and the long wet-bulb run (v0.6.0)
+
+**Sherwood number.** Drop held in a hot stream (`stream3D` quarter, 50 um water drop, dry air 423 K at 5 m/s,
+compressible solver, perfect gas, `nD 1.75`, holding force), run to 0.6-1.2 ms at 5, 8 and 12 cells per radius;
+Sh from the evaporation rate over 0.4-0.6 ms at the computed drop temperature (`tools/evap/sherwood_convergence.py`):
+
+| cells per radius | cells (quarter) | Sh |
+|---|---|---|
+| 5 | 24 200 | 3.638 |
+| 8 | 39 208 | 3.532 |
+| 12 | 71 680 | 3.475 |
+| extrapolated (observed order 1.09) | | **3.37** |
+
+Re 11.3, Sc 0.54. The converged value lies 1.8% above Abramzon-Sirignano/Clift (3.31) and 7.5% below Ranz-Marshall
+(3.64); the error at 12 cells/R is +3.1%. First order matches the first-order interface position in the vapour flux
+(see "Physics" 2). The 0.2 ms window averages change Sh by < 0.5% between 0.4 and 1.2 ms. (Earlier table: 3.40-3.45 for
+a different gas set-up, Re 9; not comparable digit by digit.) Plot `sherwood_convergence.png`.
+
+**Wet bulb run long (M3, demInterFoam, 5 cells/R, octant, from 27 C).** There is no steady state at this
+resolution: the mean liquid temperature passes the wet bulb (36.36 C) at 17 ms, rises to 38.7 C, falls back to
+35.9 C at 35 ms and rises again to 38.9 C at 40 ms (`wet_bulb_steady.png`). The bulk (alpha > 0.999, 35 cells)
+follows the same cycle (35.5 to 38.4 C in 3 ms), so it is not a sampling artefact. The evaporation rate swings
+between 0.6 and 1.2 times the quasi-steady rate with the same ~25 ms period, while the drop radius shrinks smoothly
+(25 to 22.8 um). The cycle starts when interface cells change sides of alpha = 0.5 (16-19 liquid interface cells in
+the octant): the vapour flux is evaluated on liquid/gas faces, so a cell switching sides changes the evaporating
+area in steps that the drop temperature integrates. The earlier "36.10 C at 30 ms, still rising" was a point on
+this cycle. Mean of the written fields over 20-40 ms: about 37 C (+0.7 K). A run at 8 cells/R (previously "settles at 36.3-36.4 C") is being
+extended to 40 ms to check that the cycle disappears with resolution; a smoother liquid/gas switch for the flux is
+the likely fix (not done).
+
 ## Not yet
 
 - Heat transfer and evaporation together with **unresolved** particles (fluid-fraction energy and vapour equations), and
