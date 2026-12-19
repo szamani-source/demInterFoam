@@ -1,0 +1,114 @@
+{
+ "params": {
+  "Pe_mix": 28.322178398082645,
+  "phi_c": 0.6130617233424493,
+  "phi_shell": 0.6031709788272512,
+  "c_edge": 0.6370981465775878
+ },
+ "uncertainty": {
+  "Pe_mix": {
+   "log10": 1.4521266540277047,
+   "log10_sd": 0.042722175747929886
+  },
+  "phi_c": {
+   "sd": 0.001206164923912803
+  },
+  "phi_shell": {
+   "sd": 0.017000367400385803
+  },
+  "c_edge": {
+   "sd": 0.08920693666411986
+  }
+ },
+ "fixed": {},
+ "cost": 4.474643583796728,
+ "rms_scaled_residual": 0.8297027812412687,
+ "fit": [
+  {
+   "run": "c_base: v0.3.0 settings, phi0 0.10",
+   "output": "rLockOverR0",
+   "target": 0.6799656668875848,
+   "model": 0.6605048532519301
+  },
+  {
+   "run": "c_base: v0.3.0 settings, phi0 0.10",
+   "output": "rInOverR0",
+   "target": 0.4157156311969657,
+   "model": 0.3871063407226923
+  },
+  {
+   "run": "c_base: v0.3.0 settings, phi0 0.10",
+   "output": "crust_packing",
+   "target": 0.4132256385071973,
+   "model": 0.434503296274676
+  },
+  {
+   "run": "c_base: v0.3.0 settings, phi0 0.10",
+   "output": "mid_shell_packing",
+   "target": 0.5596838888441523,
+   "model": 0.6031709788272512
+  },
+  {
+   "run": "c_base: v0.3.0 settings, phi0 0.10",
+   "output": "t_lock",
+   "target": 0.002652399481,
+   "model": 0.0026449840025236926
+  },
+  {
+   "run": "t_phi2: 2x solids, phi0 0.20",
+   "output": "rLockOverR0",
+   "target": 0.7949792612095173,
+   "model": 0.8011608096963947
+  },
+  {
+   "run": "t_phi2: 2x solids, phi0 0.20",
+   "output": "rInOverR0",
+   "target": 0.43420919672204017,
+   "model": 0.44919984844452976
+  },
+  {
+   "run": "t_phi2: 2x solids, phi0 0.20",
+   "output": "crust_packing",
+   "target": 0.47662642723521453,
+   "model": 0.47215220516096185
+  },
+  {
+   "run": "t_phi2: 2x solids, phi0 0.20",
+   "output": "mid_shell_packing",
+   "target": 0.6095413357532184,
+   "model": 0.6031709788272512
+  },
+  {
+   "run": "t_phi25: 2.5x solids, phi0 0.25",
+   "output": "rLockOverR0",
+   "target": 0.8312507985006552,
+   "model": 0.8459588141517318
+  },
+  {
+   "run": "t_phi25: 2.5x solids, phi0 0.25",
+   "output": "rInOverR0",
+   "target": 0.4374369834359243,
+   "model": 0.4506852674729179
+  },
+  {
+   "run": "t_phi25: 2.5x solids, phi0 0.25",
+   "output": "crust_packing",
+   "target": 0.5106467602373532,
+   "model": 0.4865087485589099
+  },
+  {
+   "run": "t_phi25: 2.5x solids, phi0 0.25",
+   "output": "mid_shell_packing",
+   "target": 0.636361514487225,
+   "model": 0.6031709788272512
+  }
+ ],
+ "fitted": [
+  "Pe_mix",
+  "phi_c",
+  "phi_shell",
+  "c_edge"
+ ],
+ "n_targets": 13,
+ "targets_file": "data/targets_test2_3d.json"
+}

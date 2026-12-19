@@ -1,0 +1,66 @@
+{
+ "description": "3D demInterFoam test 2 (50 um water drop, 3 um silica, 150 C still air, octant, explicit DEM, crust module on, liquid density/50) used to calibrate the 1D model. rLockOverR0 = 90th pct of r+Rp, rInOverR0 = 10th pct of r-Rp, crust_packing = solids/shell volume between them, mid_shell_packing = peak of radial solids profile.",
+ "runs": [
+  {
+   "label": "c_base: v0.3.0 settings, phi0 0.10",
+   "source": "docs/M2/shell_packing.json (t = 0.004 s)",
+   "inputs": {
+    "R0": 2.5e-05,
+    "phi0": 0.1,
+    "dp": 3e-06,
+    "T_gas": 423.15,
+    "RH": 0.0,
+    "U": 0.0,
+    "F": 50.0,
+    "brownian": false
+   },
+   "targets": {
+    "rLockOverR0": 0.6799656668875848,
+    "rInOverR0": 0.4157156311969657,
+    "crust_packing": 0.4132256385071973,
+    "mid_shell_packing": 0.5596838888441523,
+    "t_lock": 0.002652399481
+   }
+  },
+  {
+   "label": "t_phi2: 2x solids, phi0 0.20",
+   "source": "docs/M2/shell_packing.json (t = 0.004 s)",
+   "inputs": {
+    "R0": 2.5e-05,
+    "phi0": 0.2,
+    "dp": 3e-06,
+    "T_gas": 423.15,
+    "RH": 0.0,
+    "U": 0.0,
+    "F": 50.0,
+    "brownian": false
+   },
+   "targets": {
+    "rLockOverR0": 0.7949792612095173,
+    "rInOverR0": 0.43420919672204017,
+    "crust_packing": 0.47662642723521453,
+    "mid_shell_packing": 0.6095413357532184
+   }
+  },
+  {
+   "label": "t_phi25: 2.5x solids, phi0 0.25",
+   "source": "docs/M2/shell_packing.json (t = 0.004 s)",
+   "inputs": {
+    "R0": 2.5e-05,
+    "phi0": 0.25,
+    "dp": 3e-06,
+    "T_gas": 423.15,
+    "RH": 0.0,
+    "U": 0.0,
+    "F": 50.0,
+    "brownian": false
+   },
+   "targets": {
+    "rLockOverR0": 0.8312507985006552,
+    "rInOverR0": 0.4374369834359243,
+    "crust_packing": 0.5106467602373532,
+    "mid_shell_packing": 0.636361514487225
+   }
+  }
+ ]
+}
