@@ -1,0 +1,19 @@
+{
+ "description": "Spray drying of a water drop carrying insoluble silica (Sia's target: ~50 um drop, 1-5 um particles, 100-200 C air). Real liquid density (F = 1), Brownian diffusion on. Calibrated parameters drawn around the 3D fit; Pe_mix and phi_c widened because the fit comes from F-scaled runs at one condition.",
+ "n": 2000,
+ "seed": 1,
+ "fixed": {"F": 1.0, "brownian": true, "rho_p": 2200.0, "k_solid": 1.4},
+ "vary": {
+  "R0":        {"dist": "lognormal", "median": 25e-6, "gsd": 1.4, "min": 8e-6, "max": 80e-6},
+  "phi0":      {"dist": "uniform", "min": 0.03, "max": 0.25},
+  "dp":        {"dist": "loguniform", "min": 1e-6, "max": 5e-6},
+  "T_gas":     {"dist": "uniform", "min": 373.15, "max": 473.15},
+  "RH":        {"dist": "uniform", "min": 0.0, "max": 0.05},
+  "U":         {"dist": "uniform", "min": 0.0, "max": 1.0},
+  "Pe_mix":    {"dist": "calibrated", "min_log10_sd": 0.3},
+  "phi_c":     {"dist": "calibrated", "min_sd": 0.02, "min": 0.45, "max": 0.63},
+  "phi_shell": {"dist": "calibrated", "min_sd": 0.02, "min": 0.5, "max": 0.66},
+  "c_edge":    {"dist": "calibrated", "min": 0.0},
+  "chi_buckle":{"dist": "uniform", "min": 0.14, "max": 0.42}
+ }
+}
