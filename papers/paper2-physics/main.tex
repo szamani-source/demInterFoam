@@ -39,13 +39,19 @@ One vapour mass fraction $Y_v$ is solved in both phases; liquid cells hold the s
 Test & Reference & Result\\\midrule
 Stefan tube & $\rho D/L\,\ln[(1-Y_\infty)/(1-Y_s)]$ & $-0.002\%$ (incompr.), $-0.006\%$ (compr.)\\
 Isothermal drop, $B=0.43$ & 1D ALE & $+1.2\%$ (5 cells/R), $+0.6\%$ (8)\\
-\SI{50}{\micro m} drop, \SI{150}{\celsius} dry air & wet bulb \SI{36.36}{\celsius} & \SI{36.10}{\celsius} at 30 ms, still rising\\
-Drop held in 5 m/s, \SI{150}{\celsius} & Sh 3.58 \cite{RanzMarshall1952} / 3.26 \cite{Abramzon1989} & 3.40--3.45\\
+\SI{50}{\micro m} drop, \SI{150}{\celsius} dry air & wet bulb \SI{36.36}{\celsius} & cycles 35.5--\SI{38.9}{\celsius} (period $\approx$25 ms) at 5 cells/R\\
+Drop held in 5 m/s, \SI{150}{\celsius}, Re 11.3 & Sh 3.64 \cite{RanzMarshall1952} / 3.31 \cite{Abramzon1989} & 3.64/3.53/3.48 at 5/8/12 cells/R; extrapolated 3.37 (order 1.09)\\
 Drop in a moving frame & Schiller--Naumann + Basset & $-7\%$ (5 cells/R), $-1.1\%$ (8)\\
 Static drop & 0 & \SI{1.4e-4}{m/s}\\
 Lamb $n=2$ oscillation & Lamb & period 0.5\%, damping 0.88 at 12 cells/R\\\bottomrule
 \end{tabular}\end{table}
-\gap{run the wet-bulb case to steady state; mesh convergence of the convective Sh}
+The convective Sherwood number converges at first order (\cref{fig:sh}); the extrapolated value is 1.8\% above Abramzon--Sirignano and 7.5\% below Ranz--Marshall. At 5 cells per radius the wet-bulb drop does not settle: its temperature, bulk included, cycles between 35.5 and \SI{38.9}{\celsius} with a period of about 25 ms and the evaporation rate swings between 0.6 and 1.2 times theory, because interface cells switch sides of $\alpha=0.5$ (\cref{fig:wb}). The earlier value of \SI{36.10}{\celsius} at 30 ms was one point on this cycle.
+\begin{figure}[t]\centering
+\includegraphics[width=0.48\textwidth]{figures/sherwood_convergence.png}\hfill
+\includegraphics[width=0.48\textwidth]{figures/wet_bulb_steady.png}
+\caption{Sherwood number vs resolution (left); wet-bulb drop temperature at 5 cells/R (right).}\label{fig:sh}\label{fig:wb}\end{figure}
+\gap{wet bulb at 8 cells/R to 40 ms (finishing 19 Dec about 14:00 UTC): does the cycle shrink with resolution?}
+\gap{fix or bound the interface-cell switching that drives the wet-bulb cycle (it also drives the surface-temperature noise of the Marangoni section)}
 \begin{figure}[t]\centering
 \includegraphics[width=0.32\textwidth]{figures/M1_stefan_tube.png}\hfill
 \includegraphics[width=0.32\textwidth]{figures/M2_d2_law.png}\hfill
@@ -78,22 +84,27 @@ Lubrication (normal and tangential squeeze film), van der Waals with separate li
 Test & Result\\\midrule
 vdW pair, \SI{3}{\micro m}, 20 nm gap & contact at 1.88 ms vs 1.98 ms overdamped reference\\
 DLVO pair (10 nm, 50 mV) & repelled, follows the overdamped reference\\
-Settling onto a wall with lubrication & time-step independent; within about 15\% of Stokes + lubrication\\
-Brownian, 300 \SI{1}{\micro m} particles & $D=1.01$--$1.03\times$ Stokes--Einstein\\\bottomrule
+Settling onto a wall with lubrication & 0.98--1.02 of Stokes + lubrication for gaps 0.05--0.45$R$, +2--7\% below 0.05$R$\\
+Brownian, 300 \SI{1}{\micro m} particles & $D=1.01$--$1.03\times$ Stokes--Einstein\\
+Liquid bridge, pair & closed form to $7\times10^{-12}$; trajectory vs ODE 0.4\%; no force after rupture\\\bottomrule
 \end{tabular}\end{table}
 \begin{figure}[t]\centering
 \includegraphics[width=0.32\textwidth]{figures/pair_vdw_dlvo.png}\hfill
 \includegraphics[width=0.32\textwidth]{figures/lubrication_wall.png}\hfill
 \includegraphics[width=0.32\textwidth]{figures/brownian_msd.png}
 \caption{Pair forces, wall lubrication and Brownian mean-square displacement.}\label{fig:forces}\end{figure}
-\gap{liquid-bridge verification (Rabinovich force vs separation, rupture distance) is missing}
-\gap{the 15\% lubrication discrepancy needs explaining}
+Settling onto a wall was first 15\% too slow. The cause was a bug: inside the DEM sub-steps the drag used the added-mass-corrected response $\beta/(m+m_a)$ while contact forces acted on $m$, slowing settling by $m/(m+m_a)=0.815$. With the correction (\texttt{contactDragAddedMass}, default on) the speed is within 2\% of Stokes plus lubrication.
+
+The Rabinovich bridge force \cite{Rabinovich2005}, the usual DEM choice, was compared with the exact Young--Laplace bridge (\cref{fig:bridge}). For bridge volumes of 0.1--5\% and contact angles 10--50\textdegree{} it overestimates the contact force by 10--85\% (0.866 vs 0.683 at 30\textdegree{}, 1\%) and underestimates it by up to 43\% near rupture. A toroidal bridge model, now an option, stays within 3.3\% at contact and 7\% up to 0.8 of the rupture distance; the rupture distance of Lian et al.\ \cite{Lian1993} is within 0--12\%.
+\begin{figure}[t]\centering\includegraphics[width=0.6\textwidth]{figures/liquid_bridge.png}
+\caption{Liquid-bridge force vs separation: Rabinovich and toroidal models against the exact Young--Laplace bridge.}\label{fig:bridge}\end{figure}
+\gap{which bridge model the Part 3 drop runs should use (they used the default Rabinovich form)}
 
 \section{Parallel consistency}
 Evaporating film on processor-cyclic, preserved cyclic and four processors: $\alpha$ within $8\times10^{-7}$, $T$ within \SI{2e-6}{K}. A drop cut by a processor boundary evaporates within 0.02\% of serial. One hundred \SI{3}{\micro m} particles with every particle module on, three processors crossing processor, processor-cyclic and wall patches: positions within \SI{0.9}{nm}, temperatures within \SI{3e-5}{K} (\cref{fig:par}).
 \begin{figure}[t]\centering\includegraphics[width=0.6\textwidth]{figures/P1_serial_vs_parallel.png}
 \caption{Serial vs parallel, evaporating film.}\label{fig:par}\end{figure}
-\gap{cost: parallel lubrication was about 40x slower (global ghost exchange); needs a neighbour-only exchange before production}
+The ghost-particle exchange for lubrication is neighbour-only; it gives the same result as the earlier global exchange to the last bit, and two processors run 1.9 times faster than serial (the earlier 40-fold slowdown came from oversubscribed cores). With all particle modules on, serial and parallel agree to \SI{5e-12}{m} in position, \SI{1.6e-7}{m/s} in velocity and \SI{1.4e-7}{K}.
 
 \section{Conclusions}
 \gap{write after results are final}
