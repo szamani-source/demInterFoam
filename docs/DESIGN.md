@@ -100,5 +100,13 @@ OpenFOAM v2606 issues found and worked around:
   patches). The solver used them until the first evaluation, giving a 6% error in grad p_rgh next to the plane on the
   first step. `refreshCoupledPatches.H` evaluates the coupled patches of every volume field after start-up.
 
-Not a boundary issue but found on the way: a restart changes resolved results slightly, because some coupling state
-(momentum integrals, reference liquid volume, previous forcing) is not written.
+Restart (fixed in v0.6.0): the coupling state (momentum integrals, reference liquid volume, previous forces, the
+particle volume fraction and its old time, virtual-mass history, and fIB with forcingMemory) is written to
+`<time>/uniform/resolvedCouplingState` (switch `writeRestartState`, default true) and read back at start-up. A resolved
+restart now continues to 2e-9 m/s (was 1e-4 m/s). The remaining unresolved restart difference (2e-4 m/s) also appears
+in a VOF-only run, so it comes from stock isoAdvector, not from the coupling.
+
+Light particles: explicit direct-forcing coupling is unstable below a density ratio of about 1.2 (Uhlmann 2005).
+`virtualMassCoeff Cv` (default 0 = off) adds the stabilisation of Schwarz, Kempe & Froehlich (2015, JCP 281): a virtual
+mass Cv*rho_f*V_p on both sides of the particle equation, the right side using the previous-step acceleration. Cv 1
+makes ten Cate E4 (rho_p/rho_f 1.17) stable; without it the run blows up near t = 0.12 s.

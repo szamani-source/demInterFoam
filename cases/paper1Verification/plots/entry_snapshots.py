@@ -33,7 +33,7 @@ for i, (c, lab) in enumerate(cases):
         A.set_aspect('equal'); A.grid(False)
         A.set_xlim(-10, 10); A.set_ylim(-32, 6)
         if i == 0:
-            A.set_title('%g ms' % (float(t) * 1e3), fontsize=8)
+            A.set_title('%.1f ms' % (float(t) * 1e3), fontsize=8)
         if j == 0:
             A.set_ylabel('%s\n$z$ (mm)' % lab)
         if i == nr - 1:
