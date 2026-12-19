@@ -877,7 +877,8 @@ void Foam::resolvedCoupling::addUnresolvedForces
     }
     Pstream::listReduce(gPdynK, sumOp<vector>());
 
-    // MP-PIC packing stress (Harris & Crighton 1994; Snider 2001):
+    // MP-PIC packing stress (Harris & Crighton 1994; Snider 2001; or the
+    // Srivastava & Sundaresan 2003 frictional pressure, packModel):
     // tau = Ps theta^beta / max(thetaCp - theta, eps (1 - theta)), with
     // theta = 1 - alphac the kernel-smoothed solids fraction. The particle
     // feels -Vp grad(tau)/theta, which replaces individual contacts.
@@ -890,12 +891,29 @@ void Foam::resolvedCoupling::addUnresolvedForces
             mesh_, dimensionedScalar(dimPressure, Zero)
         );
         scalarField& tf = tau.primitiveFieldRef();
+        const bool ss = (packModel_ == "srivastavaSundaresan");
         forAll(tf, ci)
         {
             const scalar th = min(max(1 - alphac_[ci], 0.0), 1.0);
-            tf[ci] =
-                packPs_*Foam::pow(th, packBeta_)
-               /max(packThetaCp_ - th, packEps_*(1 - th));
+            if (ss)
+            {
+                // Frictional pressure: zero below thetaMin (no enduring
+                // contacts), diverges at thetaMax
+                tf[ci] =
+                    th > packThetaMin_
+                  ? packFr_*Foam::pow(th - packThetaMin_, packN_)
+                   /Foam::pow
+                    (
+                        max(packThetaMax_ - th, packEps_*(1 - th)), packP_
+                    )
+                  : 0;
+            }
+            else
+            {
+                tf[ci] =
+                    packPs_*Foam::pow(th, packBeta_)
+                   /max(packThetaCp_ - th, packEps_*(1 - th));
+            }
         }
         tau.correctBoundaryConditions();
         const volVectorField gradTau(fvc::grad(tau));

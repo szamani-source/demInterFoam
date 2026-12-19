@@ -25,6 +25,12 @@ seed = int(sys.argv[5]) if len(sys.argv) > 5 else 1
 #   Hd=N       column height in diameters (default 100)
 #   overlap=f  contact stiffness from the bed weight at overlap f*d
 #   method mppic<l>: coarse-grained parcels, contacts off, MP-PIC stress
+#   kernelD=K  kernel width K parcel diameters (kernelDiameters; solver
+#              default 3). Coarse-grained parcels need 6: with 3, the l^3
+#              point force drags the nearby liquid and dilute parcels settle
+#              17 % fast (CG l=2 at phi 0.01)
+#   pack=ss    MP-PIC stress: Srivastava-Sundaresan frictional pressure
+#              (default hc: Harris-Crighton, Ps calibrated to the bed weight)
 opt = dict(a.split("=") for a in sys.argv[6:])
 bed = opt.get("bed", "0") == "1"
 gScale = float(opt.get("gScale", 1))
@@ -148,7 +154,17 @@ if method.startswith("mppic"):
     # (Harris-Crighton, beta 3, thetaCp 0.6): a calibrated parameter
     sigmaBed = (rhoP - rhoF)*g*phi*H
     Ps = sigmaBed*0.01/0.59**3
-    s += "\npackingStress true;\npackPs %g;\npackBeta 3;\npackThetaCp 0.6;\npackEps 0.01;   // caps tau (explicit stress; 1e-7 blew up)\n" % Ps
+    if opt.get("pack", "hc") == "ss":
+        # Srivastava-Sundaresan frictional pressure with its literature
+        # coefficients (no calibration to this bed): Fr 0.05 Pa, n 2, p 5,
+        # thetaMin 0.5, thetaMax 0.63. packEps 0.1 floors thetaMax - theta
+        # at 0.037 (law exact below theta 0.593); 0.01 let an overshoot at
+        # the floor reach GPa and the time step collapsed (explicit stress)
+        s += "\npackingStress true;\npackModel srivastavaSundaresan;\npackFr 0.05;\npackN 2;\npackP 5;\npackThetaMin 0.5;\npackThetaMax 0.63;\npackEps 0.1;\n"
+    else:
+        s += "\npackingStress true;\npackPs %g;\npackBeta 3;\npackThetaCp 0.6;\npackEps 0.01;   // caps tau (explicit stress; 1e-7 blew up)\n" % Ps
+if "kernelD" in opt:
+    s += "\nkernelDiameters %s;\n" % opt["kernelD"]
 s += "\nimplicitDrag true;     // particle response time << fluid time step\ninfoParticles 0;\n// hindered-settling method: %s\n" % method
 open(rc, "w").write(s)
 
