@@ -2,28 +2,25 @@
 
 Generated from the `\gap{}` marks in the drafts (2026-12-19). Each line is a missing result, number or check.
 
-## Paper 1: framework (22)
+## Paper 1: framework (19)
 
 - [ ] **Front matter**: author names
 - [ ] **Front matter**: affiliation, address, e-mail, co-authors
 - [ ] **Front matter**: affiliation
 - [ ] **Introduction**: decide whether Part 2/3 forward references are allowed by the journal
 - [ ] **Two-phase flow**: full equation set with fluid fraction $\varepsilon$ for the unresolved branch; continuity-based source $S_u$
-- [ ] **Interface treatment**: static-drop and Laplace-pressure figure vs resolution for both force forms; state which form is used in which test
+- [ ] **Interface treatment**: potential form at $D/h=40$: spurious velocity rises to \SI{6e-2}{m/s}; explain, and state which force form each test uses
 - [ ] **Particle dynamics**: contact law equations and parameters; sub-step criterion
-- [ ] **Resolved coupling**: contact-angle accuracy: floating-sphere immersion depth vs theory at d/h 10 and 20 (DESIGN.md reports only 30\% of the capillary effect at d/h 10 in the first implementation; current state not documented)
 - [ ] **Unresolved coupling**: equations of the sub-cell capillary force and its check (receding-surface capture test: particle rides at 1.298 um vs R cos 30 = 1.299 um)
 - [ ] **Switch between regimes**: does a particle ever change regime during a run (refinement, shrinking)? If yes, show conservation across the switch; compare the sharp switch with the three-tier scheme of Lai et al. (resolved above 8, semi-resolved 1/3-8)
-- [ ] **Parallel and periodic consistency**: also cite the 3-processor and 4-slab checks; one figure of field differences S vs P
-- [ ] **Settling sphere**: update with current solver version; the design note gave 0.121--0.122 m/s at d/h 6 and 9 vs 0.128 unbounded, wall effect not separated
-- [ ] **Settling sphere**: figure for unresolved settling vs ODE
-- [ ] **Water entry: body-fitted vs resolved vs unresolved**: cavity regime: at 2 m/s the resolved hydrophilic sphere forms a cavity, which experiments \cite{Duez2007} do not show below about 7 m/s; needs dynamic contact angle or finer contact-line resolution, or must be stated as a limitation
+- [ ] **Parallel and periodic consistency**: also cite the 3-processor and 4-slab checks
+- [ ] **Settling sphere**: d/h 12 result (running); an earlier forcing gave a seemingly mesh-independent 0.121 m/s because it under-predicted drag: say so briefly or drop
+- [ ] **Water entry: body-fitted vs resolved vs unresolved**: with slip a smaller cavity still forms; does it vanish at finer resolution or with a slip length matched to experiment?
 - [ ] **Bubbling column**: no reference data for this case: it is a demonstration, not a validation; consider an experimental particle-laden column instead
 - [ ] **Bed formation**: a decisive packing test needs a taller bed and rolling resistance in the DEM
 - [ ] **Bed formation**: why 1000 g and 150 um: justify the acceleration and show it does not change packing
 - [ ] **Bed formation**: coarse-graining not yet applied to the sub-cell capillary force (scales with $l$, should be $l^2$), Brownian motion and the liquid forces of Part 2; needed before Part 3 uses CG-DEM on drops
-- [ ] **Performance**: strong scaling 1--32 cores for one resolved and one unresolved case; cost per particle and per cell; memory leak of plicRDF in parallel (about 100 MB per step) and the workaround
-- [ ] **Limitations**: fix restart state or document
+- [ ] **Performance**: scaling to 16--32 cores on a larger machine; memory leak of plicRDF in parallel (about 100 MB per step) and the workaround
 - [ ] **Conclusions**: write after results are final
 - [ ] **Code availability**: repository URL, licence (GPLv3 as an OpenFOAM derivative), archived version DOI, release tag
 

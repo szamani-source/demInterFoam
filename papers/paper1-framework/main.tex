@@ -48,7 +48,10 @@ where $\vect f_\sigma$ is the surface-tension force and $\vect f_p$ the particle
 
 \subsection{Interface treatment}
 Curvature is obtained by fitting a paraboloid to the PLIC interface centres in a point-neighbour stencil, skipping cells with $\alpha$ outside $[0.01, 0.99]$ and boundary faces on symmetry planes and walls (which are copies, not interface points). The surface force is applied either in CSF form \cite{Brackbill1992} or in a potential form, in which $p_{rgh}$ absorbs $\sigma\kappa\alpha$; the potential form removes air-side spurious currents on coarse meshes, CSF is used on fine meshes where the potential form amplifies air velocities. Face fractions for the density flux come from the PLIC reconstruction. On a static drop the spurious velocity is \SI{1.4e-4}{m/s} against \SI{0.61}{m/s} with stock curvature.
-\gap{static-drop and Laplace-pressure figure vs resolution for both force forms; state which form is used in which test}
+On a static drop (\cref{fig:static}) the Laplace-pressure error at $D/h=5,10,20,40$ is $+14.7, +2.9, -2.4, -4.5\%$ with CSF and $+15.4, +3.4, +0.8, +0.9\%$ with the potential form; the largest spurious velocity is 0.27--\SI{0.53}{m/s} with CSF and \SI{1.5e-3}{}--\SI{3e-3}{m/s} with the potential form up to $D/h=20$.
+\begin{figure}[t]\centering\includegraphics[width=0.85\textwidth]{figures/verification/fig_static_drop.pdf}
+\caption{Static drop: Laplace-pressure error and spurious velocity vs resolution for the CSF and potential surface-force forms.}\label{fig:static}\end{figure}
+\gap{potential form at $D/h=40$: spurious velocity rises to \SI{6e-2}{m/s}; explain, and state which force form each test uses}
 
 \subsection{Particle dynamics}
 Particles are spheres advanced by a DEM written inside OpenFOAM's Lagrangian library (sphereContact: Hertz/spring--dashpot normal force, Coulomb friction, rolling resistance), with contact sub-steps inside each fluid step. Contacts are found across processor and periodic boundaries through referred and image particles.
@@ -60,7 +63,9 @@ For $d/h\ge5$ the particle is an immersed boundary. Direct forcing with Fadlun-t
 The force on the particle can be taken as the sum of the forcing over its cells plus the rate of change of the interior momentum. For a sphere moving through the grid this sum over-predicts the drag by a factor 1.8 (\SI{0.3}{m/s} in water, $d/h=10$). We therefore sample pressure and wall shear on Fibonacci points 1.5 and 2.5 cells outside the surface and extrapolate them to it (probe force, after \cite{Balaras2004,YangBalaras2006}); the probe force uses only physical fluid. The probe force is 0.98 of the body-fitted drag for the moving sphere but 0.78 for Stokes flow at $d/h=5$, where the forcing sum is accurate (1.02). The default blends the two by particle Reynolds number, log-linearly between $Re_p=10$ and 100.
 
 Wetting is imposed by extrapolating $\alpha$ into the particle so that the interface meets the surface at the contact angle $\theta$, and a contact-line force $\sigma\oint \vect t\,dl$ acts on the particle.
-\gap{contact-angle accuracy: floating-sphere immersion depth vs theory at d/h 10 and 20 (DESIGN.md reports only 30\% of the capillary effect at d/h 10 in the first implementation; current state not documented)}
+A neutrally buoyant sphere released above or below a flat interface settles at an immersion set by the contact angle; the error against $-R\cos\theta$ is $-2.0/-4.7\%$ ($\theta=60^\circ$, released above/below) and $-4.2/-5.8\%$ ($120^\circ$) at $d/h=10$, and $+1.0/+1.8\%$ and $+1.6/-0.3\%$ at $d/h=20$ (\cref{fig:float}).
+\begin{figure}[t]\centering\includegraphics[width=0.85\textwidth]{figures/verification/fig_floating_sphere.pdf}
+\caption{Floating sphere: equilibrium position against $-R\cos\theta$ for two contact angles and resolutions.}\label{fig:float}\end{figure}
 
 \begin{table}[t]\centering
 \caption{Fixed-sphere drag, ratio of immersed-boundary to body-fitted drag.}\label{tab:fixed}
@@ -109,26 +114,35 @@ Free surface, $z(0.02\,\mathrm{s})$ [mm] & 10.972 & 11.003 & 10.976 & 10.974\\\b
 \end{tabular}
 \end{table}
 After 10 steps of the half-immersed sphere, the largest serial--parallel difference anywhere is $3\times10^{-7}$ in $\alpha$, \SI{4e-6}{m/s} in velocity and \SI{5e-4}{Pa} in $p_{rgh}$ with the sphere on a split periodic plane.
-\gap{also cite the 3-processor and 4-slab checks; one figure of field differences S vs P}
+With a fixed time step, a resolved case on four processors differs from serial by at most \SI{3.3e-6}{m/s} in velocity, $2.9\times10^{-7}$ in $\alpha$ and \SI{4.8e-4}{Pa} (\cref{fig:sp}).
+\begin{figure}[t]\centering\includegraphics[width=0.7\textwidth]{figures/verification/fig_serial_parallel.pdf}
+\caption{Largest serial--parallel field differences over time, four processors.}\label{fig:sp}\end{figure}
+\gap{also cite the 3-processor and 4-slab checks}
 
 %======================================================================
 \section{Verification}\label{sec:verification}
 \subsection{Settling sphere}
-Resolved settling against ten Cate et al.\ case E4 \cite{tenCate2002} (\cref{fig:tencate}).
-\gap{update with current solver version; the design note gave 0.121--0.122 m/s at d/h 6 and 9 vs 0.128 unbounded, wall effect not separated}
-\begin{figure}[t]\centering\includegraphics[width=0.7\textwidth]{figures/tenCate_E4.png}
+Resolved settling against ten Cate et al.\ case E4 \cite{tenCate2002} (\cref{fig:tencate}). At density ratio 1.17 the explicit coupling is unstable unless the virtual-mass term of Schwarz et al.\ \cite{Schwarz2015} is used (\texttt{virtualMassCoeff 1}). The peak speed against the measured \SI{0.1222}{m/s} is $-10.9\%$ at $d/h=6$ and $-4.1\%$ at $d/h=9$, converging with resolution.
+\gap{d/h 12 result (running); an earlier forcing gave a seemingly mesh-independent 0.121 m/s because it under-predicted drag: say so briefly or drop}
+\begin{figure}[t]\centering\includegraphics[width=0.7\textwidth]{figures/verification/fig_tencate.pdf}
 \caption{Settling sphere, case E4 of ten Cate et al.\ \cite{tenCate2002}.}\label{fig:tencate}\end{figure}
 
-Unresolved settling and a \SI{2}{m/s} entry match the single-particle Di Felice ODE within 1\%.
-\gap{figure for unresolved settling vs ODE}
+Unresolved settling matches the single-particle Di Felice ODE: at $d/h=0.5$ the terminal speed is within 0.04\% (largest deviation 0.69\%), and at $d/h=1$ within 0.38\% (\cref{fig:ode}).
+\begin{figure}[t]\centering\includegraphics[width=0.6\textwidth]{figures/verification/fig_settling_ode.pdf}
+\caption{Unresolved settling against the single-particle ODE.}\label{fig:ode}\end{figure}
 
 \subsection{Water entry: body-fitted vs resolved vs unresolved}
 A \SI{5}{mm} glass sphere ($\rho_p=\SI{2500}{kg/m^3}$) enters water at \SI{0.3}{m/s}. The reference is an axisymmetric body-fitted moving-mesh interFoam case with six-degree-of-freedom motion. The resolved case uses $d/h=10$; the unresolved case $d/h=2$. Without the contact-line force (absent from the body-fitted model) the resolved fall speed is within 1--4\% of the body-fitted one to \SI{20}{ms}; with it the sphere falls about 10\% faster. Resolved and unresolved speeds agree within 2\% beyond \SI{6}{mm} depth and within 8\% at 1--\SI{4}{mm} (\cref{fig:entry}). The unresolved water barely moves (maximum \SI{2}{mm/s}) because the reaction force is spread over a kernel of three diameters.
 \begin{figure}[t]\centering
-\includegraphics[width=0.48\textwidth]{figures/fall_speed_resolved_vs_unresolved.png}\hfill
+\includegraphics[width=0.48\textwidth]{figures/verification/fig_fall_speed.pdf}\hfill
 \includegraphics[width=0.48\textwidth]{figures/water_entry_blender_t30ms.png}
 \caption{Sphere entering water at \SI{0.3}{m/s}: fall speed vs depth (left) and the three models at \SI{30}{ms} (right).}\label{fig:entry}\end{figure}
-\gap{cavity regime: at 2 m/s the resolved hydrophilic sphere forms a cavity, which experiments \cite{Duez2007} do not show below about 7 m/s; needs dynamic contact angle or finer contact-line resolution, or must be stated as a limitation}
+At \SI{2}{m/s} the resolved hydrophilic sphere drags down an air cavity that experiments \cite{Duez2007} show only above about \SI{7}{m/s} (\cref{fig:cavity}). The cause is the no-slip condition at the contact line, which cannot climb over the sphere: the air volume at 20 ms is 15.3 sphere volumes with no slip and 16.7 with a dynamic contact angle alone, but 5.8 with contact-line slip and 7.0 with slip plus a dynamic angle. With slip the cavity seals at about 12 ms ($d/h=10$) and 9.3 ms ($d/h=20$).
+\begin{figure}[t]\centering
+\includegraphics[width=0.48\textwidth]{figures/verification/fig_entry_cavity.pdf}\hfill
+\includegraphics[width=0.48\textwidth]{figures/verification/fig_entry_cavity_dh20.pdf}
+\caption{Sphere entering water at \SI{2}{m/s}: entrained air volume for four contact-line treatments, $d/h=10$ (left) and 20 (right).}\label{fig:cavity}\end{figure}
+\gap{with slip a smaller cavity still forms; does it vanish at finer resolution or with a slip length matched to experiment?}
 
 \subsection{Bubbling column}
 Twenty light (\SI{100}{kg/m^3}) and twenty steel \SI{2}{mm} beads in a bubbled water column, unresolved at $d/h=1$, swap places: mean heights cross at \SI{0.20}{s}, steel rests on the bottom by \SI{0.35}{s} and all light beads float by \SI{1.67}{s} (\cref{fig:column}).
@@ -169,10 +183,13 @@ Measured (random loose packing) & 0.55--0.60 & -- & --\\\bottomrule
 \gap{coarse-graining not yet applied to the sub-cell capillary force (scales with $l$, should be $l^2$), Brownian motion and the liquid forces of Part 2; needed before Part 3 uses CG-DEM on drops}
 
 \section{Performance}
-\gap{strong scaling 1--32 cores for one resolved and one unresolved case; cost per particle and per cell; memory leak of plicRDF in parallel (about 100 MB per step) and the workaround}
+On up to four cores (\cref{fig:scaling}), a resolved case with 432\,000 cells takes 3.73 s per step in serial, with speed-ups of 1.86 and 3.04 on 2 and 4 cores; an unresolved case with 30\,558 particles takes 38.2 s per step, with speed-ups of 2.57 and 4.39.
+\begin{figure}[t]\centering\includegraphics[width=0.6\textwidth]{figures/verification/fig_strong_scaling.pdf}
+\caption{Strong scaling, resolved and unresolved cases.}\label{fig:scaling}\end{figure}
+\gap{scaling to 16--32 cores on a larger machine; memory leak of plicRDF in parallel (about 100 MB per step) and the workaround}
 
 \section{Limitations}
-The unresolved model cannot move the surrounding liquid for a single large particle on a coarse mesh (kernel spreading). The cavity threshold in water entry needs dynamic contact-line physics. Restarts change resolved results slightly because some coupling state is not written. \gap{fix restart state or document}
+The unresolved model cannot move the surrounding liquid for a single large particle on a coarse mesh (kernel spreading). A restarted resolved run now matches the uninterrupted one to \SI{2e-9}{m/s}; unresolved runs differ by \SI{2.3e-4}{m/s} after a restart, a property of stock isoAdvector that appears also without particles. Contact-line motion needs slip to avoid spurious cavities at high entry speeds.
 
 \section{Conclusions}
 \gap{write after results are final}
