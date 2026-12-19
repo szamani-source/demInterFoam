@@ -447,10 +447,29 @@ Foam::resolvedCoupling::resolvedCoupling
     packBeta_ = dict_.getOrDefault<scalar>("packBeta", 3);
     packThetaCp_ = dict_.getOrDefault<scalar>("packThetaCp", 0.6);
     packEps_ = dict_.getOrDefault<scalar>("packEps", 1e-7);
-    if (packingStress_)
+    packModel_ = dict_.getOrDefault<word>("packModel", "harrisCrighton");
+    packFr_ = dict_.getOrDefault<scalar>("packFr", 0.05);
+    packN_ = dict_.getOrDefault<scalar>("packN", 2);
+    packP_ = dict_.getOrDefault<scalar>("packP", 5);
+    packThetaMin_ = dict_.getOrDefault<scalar>("packThetaMin", 0.5);
+    packThetaMax_ = dict_.getOrDefault<scalar>("packThetaMax", 0.63);
+    if (packModel_ != "harrisCrighton" && packModel_ != "srivastavaSundaresan")
+    {
+        FatalIOErrorInFunction(dict_)
+            << "packModel " << packModel_ << " unknown; valid: "
+            << "harrisCrighton srivastavaSundaresan" << exit(FatalIOError);
+    }
+    if (packingStress_ && packModel_ == "harrisCrighton")
     {
         Info<< "resolvedCoupling: MP-PIC packing stress, Ps " << packPs_
             << " beta " << packBeta_ << " thetaCp " << packThetaCp_ << endl;
+    }
+    else if (packingStress_)
+    {
+        Info<< "resolvedCoupling: MP-PIC packing stress srivastavaSundaresan,"
+            << " Fr " << packFr_ << " n " << packN_ << " p " << packP_
+            << " thetaMin " << packThetaMin_ << " thetaMax "
+            << packThetaMax_ << endl;
     }
     if (coarseGrainRatio_ != 1)
     {

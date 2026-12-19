@@ -377,8 +377,17 @@ private:
         //- MP-PIC packing stress on point particles (packingStress true;
         //  coefficients packPs (Pa), packBeta, packThetaCp, packEps).
         //  Off by default; normally used with the contact model off
+        //  packModel harrisCrighton (default): tau = Ps theta^beta
+        //  /max(thetaCp - theta, eps (1 - theta)).
+        //  packModel srivastavaSundaresan: frictional pressure
+        //  tau = Fr (theta - thetaMin)^n/max(thetaMax - theta, eps (1 - theta))^p
+        //  above thetaMin, 0 below (Srivastava & Sundaresan 2003; used in
+        //  MP-PIC by Verma & Padding 2020); coefficients packFr (Pa), packN,
+        //  packP, packThetaMin, packThetaMax
         bool packingStress_;
         scalar packPs_, packBeta_, packThetaCp_, packEps_;
+        word packModel_;
+        scalar packFr_, packN_, packP_, packThetaMin_, packThetaMax_;
         scalarList packTheta_;
 
         //- Drag coefficient beta (kg/s) per particle (index k), point part
