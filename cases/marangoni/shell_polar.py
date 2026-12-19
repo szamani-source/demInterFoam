@@ -90,12 +90,17 @@ for arg in sys.argv[2:]:
     ts = np.array(sorted(F))
     t = ts[-1] if not tt else ts[np.argmin(np.abs(ts - float(tt)))]
     bins, full, xc = polar(F[t], d, R0)
-    whole = measures(full, d)
+    # particles left near the centre (not in the shell) would blow up the
+    # sphere-slice profile (1/r^2 weight); measure the shell without them
+    rr = np.linalg.norm(full, axis=1)
+    core = rr < 0.5*np.median(rr)
+    whole = measures(full[~core], d)
+    whole["nCore"] = int(core.sum())
     cases.append(dict(case=c, label=lab or os.path.basename(c), t=float(t), tLock=lockTime(c),
                       xCentroid=float(xc/R0), bins=bins,
                       whole=dict(crustPacking=whole["crustPacking"], midShellPacking=whole["peakPacking"],
                                  thicknessOverD=whole["thicknessOverD"], z=whole["z"],
-                                 rMean=whole["rMean"]/R0),
+                                 rMean=whole["rMean"]/R0, nCore=whole["nCore"]),
                       xy=(full[(full[:, 2] >= -1.5*d) & (full[:, 2] <= 1.5*d)][:, :2]/R0).tolist()))
 
 plt.rcParams.update({"font.family": "serif", "font.size": 9, "axes.linewidth": 0.6,
