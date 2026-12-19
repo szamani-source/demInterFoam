@@ -59,7 +59,7 @@ error found in the baseline. Interface force models: capillary, added-mass impul
 ## Status after the first implementation (13 Dec 2026)
 - `code/demInterFoam` compiles against v2606 and runs (serial tested). Coupling class: `resolvedCoupling`. DEM contact: `sphereContact`, a
   collision model with no cell-based lists. OpenFOAM's PairCollision interaction lists did not finish building in 10 min on a 346k-cell mesh with a 15 mm particle.
-- Settling sphere (ten Cate E4, Re 32): 0.121–0.122 m/s at d/h = 6 and 9 (mesh-independent), versus u∞ = 0.128 m/s in unbounded fluid.
+- Settling sphere (ten Cate E4, Re 32, v0.6.0 with virtualMassCoeff 1): u_max 0.109/0.117/0.116 m/s at d/h 6/9/12 vs 0.122 measured (see docs/verification/paper1_verification.md).
   The box walls (d/D = 0.15) should account for most of the difference.
 - Floating sphere at g = 0: displacement has the right sign for theta = 60/90/120 deg (−0.33 / 0 / +0.40 mm), but theory is −R cos(theta) = ∓1.25 mm.
   At d/h = 10 the capillary effect is only ~30% of what it should be, so the contact-angle model is too weak or under-resolved. A d/h = 20 check was started.
@@ -100,5 +100,13 @@ OpenFOAM v2606 issues found and worked around:
   patches). The solver used them until the first evaluation, giving a 6% error in grad p_rgh next to the plane on the
   first step. `refreshCoupledPatches.H` evaluates the coupled patches of every volume field after start-up.
 
-Not a boundary issue but found on the way: a restart changes resolved results slightly, because some coupling state
-(momentum integrals, reference liquid volume, previous forcing) is not written.
+Restart (fixed in v0.6.0): the coupling state (momentum integrals, reference liquid volume, previous forces, the
+particle volume fraction and its old time, virtual-mass history, and fIB with forcingMemory) is written to
+`<time>/uniform/resolvedCouplingState` (switch `writeRestartState`, default true) and read back at start-up. A resolved
+restart now continues to 2e-9 m/s (was 1e-4 m/s). The remaining unresolved restart difference (2e-4 m/s) also appears
+in a VOF-only run, so it comes from stock isoAdvector, not from the coupling.
+
+Light particles: explicit direct-forcing coupling is unstable below a density ratio of about 1.2 (Uhlmann 2005).
+`virtualMassCoeff Cv` (default 0 = off) adds the stabilisation of Schwarz, Kempe & Froehlich (2015, JCP 281): a virtual
+mass Cv*rho_f*V_p on both sides of the particle equation, the right side using the previous-step acceleration. Cv 1
+makes ten Cate E4 (rho_p/rho_f 1.17) stable; without it the run blows up near t = 0.12 s.

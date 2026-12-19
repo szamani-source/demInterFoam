@@ -4,3 +4,4 @@ nSample         5;
 nExtrapolation  2;
 projection      true;
 maxParticleCo   0.2;
+virtualMassCoeff 1;  // light sphere (rho_p/rho_f 1.17): explicit coupling needs this (Schwarz, Kempe & Froehlich 2015)
