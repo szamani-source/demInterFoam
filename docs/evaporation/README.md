@@ -104,9 +104,7 @@ between 0.6 and 1.2 times the quasi-steady rate with the same ~25 ms period, whi
 (25 to 22.8 um). The cycle starts when interface cells change sides of alpha = 0.5 (16-19 liquid interface cells in
 the octant): the vapour flux is evaluated on liquid/gas faces, so a cell switching sides changes the evaporating
 area in steps that the drop temperature integrates. The earlier "36.10 C at 30 ms, still rising" was a point on
-this cycle. Mean of the written fields over 20-40 ms: about 37 C (+0.7 K). A run at 8 cells/R (previously "settles at 36.3-36.4 C") is being
-extended to 40 ms to check that the cycle disappears with resolution; a smoother liquid/gas switch for the flux is
-the likely fix (not done).
+this cycle. Mean of the written fields over 20-40 ms: about 37 C (+0.7 K). At 8 cells/R (50653 cells, run to 32 ms, `wet_bulb_steady_c8.json`) the cycle is smaller and shorter but does not go away: between episodes the liquid relaxes to 36.16-36.18 C (-0.2 K from theory) and episodes at 13, 21 and 28 ms (period ~8 ms instead of ~25 ms) lift it by +0.4, +0.4 and +1.3 K (37.65 C at 31 ms, still rising). The evaporation rate averages 1.01 times the wet-bulb rate over 30-32 ms. So refinement shrinks the error between episodes (5 cells/R: about -0.4 K; 8 cells/R: -0.2 K) but the stepwise liquid/gas switch of the flux faces remains; a smooth (alpha-weighted) switch is the likely fix (not done). The 8 cells/R run slows down 10x during an episode (spurious velocities raise the Courant limit), which is why it stopped at 32 ms.
 
 ## Not yet
 
