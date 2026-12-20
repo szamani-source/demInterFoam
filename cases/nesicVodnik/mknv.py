@@ -8,6 +8,7 @@ arXiv 2402.13480).
 
 Usage: mknv.py <out> [case=101|178] [F=100] [cpr=8] [nProcs=4] [endReal=90]
                [cMax=0.64] [DB=SE] [crust=1] [diffusionExponent=1.5]
+               [knudsen=0] [crustEvap=0] [radiation=0] [emissivity=0.95]
 
 F    : drying acceleration as in cases/dryingDrop (liquid density / F,
        liquid viscosity kept). Real time = F x simulated time. Kept by the
@@ -16,6 +17,10 @@ F    : drying acceleration as in cases/dryingDrop (liquid density / F,
        are both F times faster. The solids diffusivity DBrownian is
        multiplied by F so the drying Peclet number R Rdot / D is kept
        (see docs/nesicVodnik/README.md for the full argument).
+knudsen, crustEvap: crust drying physics of the suspension module
+       (Knudsen diffusion in the 16 nm pores; meniscus flux limited by the
+       crust pore factor). radiation: grey exchange with surroundings at
+       the air temperature (heated duct), emissivity as given.
 DB   : Brownian diffusivity of the solids in the real drop; SE = Stokes-
        Einstein of a 16 nm sphere in water at the wet-bulb temperature.
 Builds on the validated demInterFoam defaults (paraboloid curvature,
@@ -106,6 +111,9 @@ with open(os.path.join(out, "constant/evaporationProperties"), "a") as fe:
     fe.write("liquidSink sharp;\n")
     if opt.get("crust", "1") == "1":
         fe.write("residualEvaporation true;\n")
+    if opt.get("radiation", "0") == "1":
+        fe.write("radiation { active true; emissivity %s; Tsurroundings %.6g; }\n"
+                 % (opt.get("emissivity", "0.95"), TG))
 # continuum suspension (as cases/dryingDrop/mkcont.py) + Brownian diffusivity
 crust = opt.get("crust", "1") == "1"
 open(os.path.join(out, "constant/suspensionProperties"), "w").write(
@@ -113,7 +121,9 @@ open(os.path.join(out, "constant/suspensionProperties"), "w").write(
     "cMax %s;\nc0 %.6g;\nu0 (0 0 0);\nnRZ 4.48;\nD0 %g;\nbeta 3;\nDBrownian %.6g;\npackEps 0.01;\n"
     "viscosity true;\nmuCap 1e3;\n" % (opt.get("cMax", "0.64"), phi0, 1e-9*F, DB*F)
     + ("crust true;\ncLock 0.95;\ndCrust 16e-9;\ndarcy true;\ndiffusionExponent %s;\n"
-       % opt.get("diffusionExponent", "1.5") if crust else ""))
+       % opt.get("diffusionExponent", "1.5") if crust else "")
+    + ("knudsen true;\nmolWeightVapour 18.015;\n" if crust and opt.get("knudsen", "0") == "1" else "")
+    + ("crustLimitedEvaporation true;\n" if crust and opt.get("crustEvap", "0") == "1" else ""))
 with open(os.path.join(out, "constant/resolvedCouplingProperties"), "a") as fr:
     fr.write("unresolved false;\ncapillaryDtCoeff 1;\n")
 fs = open(os.path.join(out, "system/fvSchemes")).read()

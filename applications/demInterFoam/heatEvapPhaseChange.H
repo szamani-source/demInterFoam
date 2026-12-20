@@ -18,6 +18,28 @@ if (evapActive)
     (
         IOobject("k2V", runTime.timeName(), mesh), mesh, k2Heat
     );
+    if
+    (
+        suspPtr
+     && (suspPtr->knudsenActive() || suspPtr->crustLimitedEvaporation())
+    )
+    {
+        // Crust drying physics: pore (and Knudsen) factors of the crust
+        const volScalarField& Tc = TPtr();
+        volScalarField Dv("Dvapour", Tc);
+        forAll(Dv, celli)
+        {
+            Dv[celli] = phaseChangePtr().evap.D
+            (
+                Tc[celli], phaseChangePtr().pAmbient
+            );
+        }
+        suspPtr->updatePoreFactors(Tc, Dv);
+        if (suspPtr->crustLimitedEvaporation())
+        {
+            phaseChangePtr().poreFactorPtr = &suspPtr->poreFactor();
+        }
+    }
     phaseChangePtr().correct
     (
         alpha1, alpha2, TPtr(), YvPtr(), rho1V, rho2V, k1V, k2V

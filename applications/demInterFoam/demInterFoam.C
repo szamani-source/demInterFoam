@@ -53,6 +53,7 @@ Description
 #include "basicKinematicCollidingCloud.H"
 #include "resolvedCoupling.H"
 #include "interfaceEvaporation.H"
+#include "surfaceRadiation.H"
 #include "suspensionModel.H"
 #include "dropFrame.H"
 #include "capillaryTimeStep.H"

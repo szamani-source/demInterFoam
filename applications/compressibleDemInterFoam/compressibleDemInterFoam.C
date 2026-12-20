@@ -63,6 +63,7 @@ Description
 #include "rhoReactionThermo.H"
 #include "basicSpecieMixture.H"
 #include "interfaceEvaporation.H"
+#include "surfaceRadiation.H"
 #include "basicKinematicCollidingCloud.H"
 #include "resolvedCoupling.H"
 #include "dropFrame.H"
