@@ -15,3 +15,4 @@
 - 2026-12-19 13:58 UTC: Paper 1: ten Cate E4 at d/h 12 (-5.0%): mesh-converged 4-5% below experiment (new gap: cause). Code availability cites v0.6.0 (89baf37).
 - 2026-12-19 19:40 UTC: Paper 3: Nesic-Vodnik 101 C comparison (front E): crust locks at gel point, 62 s vs ~63 s measured after first-stage rate rescaling (0.68); second stage not reproduced. Scaling table (real vs scaled dimensionless groups) replaces the scaling gap. M3 needs ~1000 CPU-h.
 - 2026-12-19 20:52 UTC: Paper 3: Nesic-Vodnik 178 C first stage (rate 0.56x, drop 37 C vs 44-49 C) and cold-drop budget at 101 C (mesh 1.7 K, radiation, thermocouple, humid air close the gap).
+- 2026-12-20 03:22 UTC: Paper 3: Nesic-Vodnik second stage with new crust options (Knudsen, crust-limited meniscus flux, radiation; v0.6.5): drop now heats after crust forms but 5-10x too slowly. Cold-drop analysis rewritten: Nu deficit + radiation; thermocouple likely 4-8 K high at 178 C. Figure 178C replaced by crust figures.
