@@ -185,12 +185,14 @@ module reads the neighbour factor with `patchNeighbourField`, the radiation area
 
 Runs (8 cells/R, all three options on), restarted from the v0.6.4 runs just before the crust forms:
 
-| | 101 C (restart 90 s, to %s s) | 178 C (restart 35 s, to 58 s) |
+| | 101 C (restart 90 s, to 135 s) | 178 C (restart 35 s, to 58 s) |
 |---|---|---|
 | crust starts (1% of solids) | 92 s, unchanged | 36.6 s (old run had none by 35 s) |
-| drying rate after the crust | %s | -30% by 55 s (1.04e-8 to 7.2e-9 kg/s, quarter) |
-| centre temperature after the crust | %s | 37 C at 36 s to 57 C at 58 s, rising 1.3 K/s at the end |
+| drying rate after the crust | -44% by 135 s (1.79e-8 to 1.00e-8 kg/s); v0.6.4: -20% by 115 s | -30% by 55 s (1.04e-8 to 7.2e-9 kg/s, quarter) |
+| centre temperature after the crust | 28.8 C at 90 s (+0.8 K radiation) to 44.9 C at 135 s, rising 0.6 K/s; v0.6.4 stayed at 29.7 C | 37 C at 36 s to 57 C at 58 s, rising 1.3 K/s at the end |
 | measured | rate collapses, centre 35 to 95 C in 16 s | centre ~60 to 178 C between 35 and 47 s (boiling) |
+
+![Nesic-Vodnik 101 C with the crust physics](nesic_vodnik_101C_crust.png)
 
 ![Nesic-Vodnik 178 C with the crust physics](nesic_vodnik_178C_crust.png)
 
