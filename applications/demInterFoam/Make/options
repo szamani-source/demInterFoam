@@ -1,5 +1,6 @@
 EXE_INC = \
     -I../../src/demModules/particles/resolvedCoupling \
+    -I../../src/demModules/heat/surfaceRadiation \
     -I../../src/demModules/particles/sphereContact \
     -I../../src/demModules/particles/particleHeat \
     -I../../src/demModules/boundaries/periodic \

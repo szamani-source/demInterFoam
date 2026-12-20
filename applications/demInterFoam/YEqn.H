@@ -61,6 +61,11 @@ if (evapActive)
             fvc::interpolate(1 - suspPtr->sCrust()),
             suspPtr->crustDiffusionExponent()
         );
+        if (suspPtr->knudsenActive())
+        {
+            // Knudsen diffusion in series (nanoparticle crust pores)
+            rhoDf *= fvc::interpolate(suspPtr->knudsenFactor());
+        }
     }
 
     fvScalarMatrix YEqn

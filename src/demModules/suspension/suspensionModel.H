@@ -66,6 +66,21 @@ Description
         darcy       true;
         diffusionExponent 1.5;
 
+    Crust drying physics (M4, all default off; need crust true and the
+    evaporation module):
+        knudsen     false;  // vapour diffusion in crust pores in series with
+                            // Knudsen diffusion: D_eff = D/(1 + D/D_K),
+                            // D_K = d_pore/3 sqrt(8 R T/(pi M)),
+                            // d_pore = (2/3) (1 - s)/s dCrust (or dPore)
+        molWeightVapour 18.015;  // kg/kmol
+        dPore       0;      // > 0: fixed pore diameter [m]
+        crustLimitedEvaporation false;
+                            // interface (meniscus) flux of the evaporation
+                            // module sees the pore factor (1 - s)^n f_K of
+                            // the gas-side cell, as the YEqn diffusion does;
+                            // off: a meniscus inside the crust evaporates as
+                            // a free surface (v0.6.4 behaviour)
+
     Parallel: face terms are surfaceFields (processor and cyclic faces
     included); cS carries cyclic patches where the mesh has them.
 
@@ -101,6 +116,12 @@ class suspensionModel
     bool darcy_;
     autoPtr<volScalarField> sCrustPtr_;
 
+    // Crust drying physics
+    bool knudsen_, crustLimitedEvaporation_;
+    scalar molWeightVapour_, dPore_;
+    autoPtr<volScalarField> knudsenFactorPtr_;
+    autoPtr<volScalarField> poreFactorPtr_;
+
 public:
 
     suspensionModel(const fvMesh& mesh, const volScalarField& alpha1);
@@ -125,6 +146,25 @@ public:
     const volScalarField& sCrust() const { return sCrustPtr_(); }
 
     scalar crustDiffusionExponent() const { return diffusionExponent_; }
+
+    //- Knudsen option on
+    bool knudsenActive() const { return crust_ && knudsen_; }
+
+    //- Crust-limited interface evaporation on
+    bool crustLimitedEvaporation() const
+    {
+        return crust_ && crustLimitedEvaporation_;
+    }
+
+    //- Update the pore factors from the gas temperature and the molecular
+    //  vapour diffusivity D [m2/s] (cell fields)
+    void updatePoreFactors(const volScalarField& T, const volScalarField& D);
+
+    //- Knudsen factor f_K = 1/(1 + D/D_K) (1 outside the crust)
+    const volScalarField& knudsenFactor() const { return knudsenFactorPtr_(); }
+
+    //- Pore factor (1 - s)^n f_K (1 outside the crust)
+    const volScalarField& poreFactor() const { return poreFactorPtr_(); }
 };
 
 }

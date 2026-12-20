@@ -77,6 +77,12 @@ if (solveEnergy)
             )();
         }
 
+        if (radiation.active())
+        {
+            TEqn -= radiation.source(alpha1, T);
+            Info<< "radiation: absorbed power " << radiation.power()
+                << " W" << endl;
+        }
         TEqn.relax();
         fvOptions.constrain(TEqn);
         TEqn.solve();

@@ -74,6 +74,23 @@ if (solveEnergy)
         );
         TEqn -= coupling.particleHeatSource(T, kappaMix, cpMix, mixture.mu()());
     }
+    if (radiation.active())
+    {
+        // Condensed phase: liquid, plus the solids of a continuum crust
+        volScalarField phiC("phiCondensed", alpha1);
+        if (suspPtr && suspPtr->crustActive())
+        {
+            phiC.primitiveFieldRef() = max
+            (
+                alpha1.primitiveField(),
+                min(suspPtr->sCrust().primitiveField()/0.1, 1.0)
+            );
+            phiC.correctBoundaryConditions();
+        }
+        TEqn -= radiation.source(phiC, T);
+        Info<< "radiation: absorbed power " << radiation.power() << " W"
+            << endl;
+    }
     TEqn.relax();
     fvOptions.constrain(TEqn);
     TEqn.solve();

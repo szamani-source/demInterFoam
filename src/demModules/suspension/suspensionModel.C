@@ -3,6 +3,7 @@
 #include "fvc.H"
 #include "zeroGradientFvPatchFields.H"
 #include "cyclicFvPatchFields.H"
+#include "mathematicalConstants.H"
 
 namespace
 {
@@ -82,6 +83,11 @@ Foam::suspensionModel::suspensionModel
     dCrust_ = dict_.getOrDefault<scalar>("dCrust", 3e-6);
     darcy_ = dict_.getOrDefault<bool>("darcy", true);
     diffusionExponent_ = dict_.getOrDefault<scalar>("diffusionExponent", 1.5);
+    knudsen_ = dict_.getOrDefault<bool>("knudsen", false);
+    crustLimitedEvaporation_ =
+        dict_.getOrDefault<bool>("crustLimitedEvaporation", false);
+    molWeightVapour_ = dict_.getOrDefault<scalar>("molWeightVapour", 18.015);
+    dPore_ = dict_.getOrDefault<scalar>("dPore", 0);
     if (crust_)
     {
         IOobject sIO
@@ -108,6 +114,23 @@ Foam::suspensionModel::suspensionModel
         Info<< "suspension: crust on, cLock " << cLock_ << " dCrust "
             << dCrust_ << " darcy " << darcy_ << " diffusionExponent "
             << diffusionExponent_ << endl;
+        if (knudsen_ || crustLimitedEvaporation_)
+        {
+            knudsenFactorPtr_.reset
+            (
+                new volScalarField("crustKnudsenFactor", sCrustPtr_())
+            );
+            knudsenFactorPtr_.ref() = dimensionedScalar(dimless, 1);
+            poreFactorPtr_.reset
+            (
+                new volScalarField("crustPoreFactor", sCrustPtr_())
+            );
+            poreFactorPtr_.ref() = dimensionedScalar(dimless, 1);
+            Info<< "suspension: crust drying physics, knudsen " << knudsen_
+                << " (M " << molWeightVapour_ << ", dPore " << dPore_
+                << "), crustLimitedEvaporation " << crustLimitedEvaporation_
+                << endl;
+        }
     }
 
     IOobject cIO
@@ -402,4 +425,37 @@ Foam::suspensionModel::divExtraStress(volVectorField& U) const
         tM.ref() += fvm::Sp(beta, U);
     }
     return tM;
+}
+
+
+void Foam::suspensionModel::updatePoreFactors
+(
+    const volScalarField& T,
+    const volScalarField& D
+)
+{
+    if (!crust_ || !poreFactorPtr_) return;
+
+    const scalar R = 8314.462618;   // J/(kmol K)
+    const scalar pi = constant::mathematical::pi;
+    const volScalarField& sC = sCrustPtr_();
+    volScalarField& fK = knudsenFactorPtr_.ref();
+    volScalarField& fP = poreFactorPtr_.ref();
+    forAll(fK, celli)
+    {
+        const scalar s = min(max(sC[celli], 0.0), 0.99);
+        scalar k = 1;
+        if (knudsen_ && s > SMALL)
+        {
+            const scalar dp =
+                dPore_ > 0 ? dPore_ : (2.0/3.0)*(1 - s)/s*dCrust_;
+            const scalar DK =
+                dp/3*Foam::sqrt(8*R*max(T[celli], 1.0)/(pi*molWeightVapour_));
+            k = 1/(1 + D[celli]/max(DK, VSMALL));
+        }
+        fK[celli] = k;
+        fP[celli] = (s > SMALL ? pow(1 - s, diffusionExponent_) : 1.0)*k;
+    }
+    fK.correctBoundaryConditions();
+    fP.correctBoundaryConditions();
 }

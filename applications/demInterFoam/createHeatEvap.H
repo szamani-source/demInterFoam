@@ -156,3 +156,12 @@ const scalar capillaryDtCoeff = heatEvapProperties.getOrDefault<scalar>
     ).getOrDefault<scalar>("capillaryDtCoeff", 0)
 );
 const capillaryTimeStep capillaryDt(mesh, capillaryDtCoeff, coupling.sigma());
+
+// Radiation from hot surroundings (optional radiation subdictionary of
+// evaporationProperties; libdemModules surfaceRadiation)
+const surfaceRadiation radiation(mesh, heatEvapProperties);
+if (radiation.active() && !solveEnergy)
+{
+    FatalErrorInFunction
+        << "radiation needs solveEnergy true" << exit(FatalError);
+}

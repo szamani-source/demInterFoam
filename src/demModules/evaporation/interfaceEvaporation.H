@@ -49,6 +49,11 @@ public:
     //  particle coupling's liquid-volume conservation
     scalar dVliqDt = 0;
     evapCoeffs evap;
+    //- Optional pore factor of a crust (suspension crustLimitedEvaporation):
+    //  the interface coupling coefficient of a face is multiplied by the
+    //  factor of its gas-side cell, as the YEqn diffusion is (nullptr:
+    //  unchanged)
+    const volScalarField* poreFactorPtr = nullptr;
 
     volScalarField mDot;
     volScalarField psiG;

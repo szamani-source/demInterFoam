@@ -133,22 +133,30 @@ close-packing lock (cMax 0.64) from 0 to 33 s, then the gel-point run (cMax 0.42
    (b) the interface coupling at a meniscus inside a crust cell uses the free-gas diffusivity, so only gas-gas faces
    feel the crust;
    (c) there is no Knudsen diffusion: 16 nm pores against a 0.14 um mean free path cut D ~10x (D_K ~ 3e-6 vs 3.1e-5 m2/s).
-   Next: a Knudsen/crust-aware interface coupling option, and the 12-16 cells/R runs on the big machine.
+   v0.6.5 adds (b) and (c) as options; see "Crust drying physics" below.
 
-### Why the drop is cold (101 C, surface heat and vapour balance)
+### Why the drop is cold: each cause tested (v0.6.5, `temperature_gap.py`)
 
-| contribution | drop temperature |
-|---|---|
-| run, 8 cells/R (Nu 7.53, Sh 8.21) | 28.9 C (balance) / 28.5-29.5 C (run) |
-| 16 cells/R transfer (Nu 8.05, Sh 8.25) | 29.7 C |
-| converged transfer (Ranz-Marshall or Whitaker), same properties | 30.6 C |
-| + radiation from 101 C surroundings (emissivity 0.95; not in the solver) | 31.4 C |
-| + 5-10 mW along the thermocouple/filament (sizes not published) | 31.9-32.5 C |
-| air vapour fraction 0.008 (room air heated, not dried) instead of 0.0025 (RH 0.4% at 101 C) | +2.6 K |
-| measured plateau | 33-35 C (Bhattacharjee's model: 33.3 C) |
+The first-stage drop is 4 K cold at 101 C and 7-12 K cold at 178 C against the thermocouple. Each candidate was
+tested with runs or with the surface heat and vapour balance fed by the runs' own Nu and Sh (the balance reproduces
+the 8 cells/R run within 0.2 K at 101 C and 1.8 K at 178 C).
 
-The mesh accounts for 1.7 K. Radiation, thermocouple conduction and the uncertain inlet humidity account for the rest.
-The boundary conditions (fixed inlet T, open outlet, slip sides at 5 R) raise Nu and Sh equally and do not cool the drop.
+| cause | test | effect on the drop temperature |
+|---|---|---|
+| gas-side resolution (Nu) | grid runs 6-16 cells/R: Sh converged (8.2, -7% vs Ranz-Marshall), Nu still rising (7.5, 7.7, 8.05 = -19, -17, -13%) | +0.8 K at 16 cells/R; +2.6 K (101 C) / +3.2 K (178 C) if Nu reaches Ranz-Marshall |
+| interface-cell conduction model | runs at 8/12 cells/R: sharp series conduction on the interface faces (Nu 7.46, 7.71) and phase-wise cell conductivity (7.36) change nothing; arithmetic mixing raises Nu to 8.54 only by smearing liquid conductivity into gas cells | not the cause |
+| radiation from the hot duct | new `radiation` option, run from 90 s (101 C): absorbed 3.9 mW, drying rate +4% | +0.8 K (101 C, run), +1.2 K (178 C, balance) |
+| supply-air humidity | 101 C: RH 0.4% given (Y 0.0025). 178 C: not stated, run dry; lab air Y 0.0025 | 0 (101 C), +0.7 K (178 C) |
+| sensor/holder conduction | fin estimate: 5 mW per element (50 um thermocouple wire, 0.2 mm glass filament) to 20-45 mW (copper wire, 0.5 mm filament) at 101 C, twice that at 178 C; the published papers do not give the holder | +0.55 K per 5 mW at 101 C, +0.3 K per 5 mW at 178 C (balance) |
+| what the thermocouple reads | the measured MASS loss implies the surface temperature: 101 C 32-36 C (agrees with the thermocouple, 33-35 C); 178 C 38-42 C (thermocouple 44-49 C) | at 178 C the thermocouple reads 4-8 K above the drop that the mass data imply |
+
+Conclusion. At 101 C the drop really is ~33 C (mass and temperature data agree); the model is cold by the unconverged
+gas-side heat transfer (~2.6 K at 8 cells/R) plus the radiation that v0.6.4 lacked (0.8 K, now an option).
+At 178 C the mass data put the drop at ~40 C, so most of the 7-12 K gap is the thermocouple reading high (conduction
+along the sensor, larger at 178 C), and the remaining ~2-3 K is again Nu. Bhattacharjee's 1D model reaches 33.3 C at
+101 C with Ranz-Marshall transfer; Handscomb et al. (2009) also under-predicted the 101 C temperature. The fix on
+our side is resolution of the thermal boundary layer (12-16+ cells/R near the drop, or local refinement), which is
+the big-machine run in the sizing table.
 
 ### 178 C drop, first stage (8 cells/R, F 100, to 35 s)
 
@@ -160,6 +168,40 @@ of 40.9 C (42.1 C with radiation, 44.4 C with humid air) and 44-49 C measured. I
 jump is at ~28-30 s. The deficit is larger than at 101 C because the higher Re thins the thermal boundary layer further.
 The boiling stage (centre above 100 C, measured after ~40 s) needs a boiling model (the evaporation module caps the
 surface vapour pressure below ambient).
+
+### Crust drying physics (v0.6.5) and the second stage
+
+Three options, all off by default (off = bit-identical to v0.6.4, checked on the gas-side case):
+
+| option | where | what |
+|---|---|---|
+| `knudsen true; molWeightVapour 18.015; dPore 0;` | suspensionProperties (crust true) | vapour diffusion in the crust pores in series with Knudsen diffusion: D/(1 + D/D_K), D_K = d_pore/3 sqrt(8RT/(pi M)), d_pore = (2/3)(1-s)/s dCrust (16 nm silica: d_pore 16 nm, f_K ~ 0.1) |
+| `crustLimitedEvaporation true;` | suspensionProperties | the interface (meniscus) coupling of the evaporation module uses the pore factor (1-s)^n f_K of the gas-side cell, as the vapour diffusion does; before, a meniscus inside the crust evaporated as a free surface |
+| `radiation { active true; emissivity 0.95; Tsurroundings 374.15; }` | evaporationProperties | grey exchange with the duct walls, q = eps sigma (Tw^4 - Ts^4) on the condensed surface (liquid, plus crust solids), area density 2 phi |grad phi|, implicit linearisation; both solvers (`src/demModules/heat/surfaceRadiation`) |
+
+All parallel/cyclic-safe: cell-local factors with `correctBoundaryConditions`, the coupled-face loop of the evaporation
+module reads the neighbour factor with `patchNeighbourField`, the radiation area uses `fvc::grad`.
+`mknv.py ... knudsen=1 crustEvap=1 radiation=1` writes them.
+
+Runs (8 cells/R, all three options on), restarted from the v0.6.4 runs just before the crust forms:
+
+| | 101 C (restart 90 s, to 135 s) | 178 C (restart 35 s, to 58 s) |
+|---|---|---|
+| crust starts (1% of solids) | 92 s, unchanged | 36.6 s (old run had none by 35 s) |
+| drying rate after the crust | -44% by 135 s (1.79e-8 to 1.00e-8 kg/s); v0.6.4: -20% by 115 s | -30% by 55 s (1.04e-8 to 7.2e-9 kg/s, quarter) |
+| centre temperature after the crust | 28.8 C at 90 s (+0.8 K radiation) to 44.9 C at 135 s, rising 0.6 K/s; v0.6.4 stayed at 29.7 C | 37 C at 36 s to 57 C at 58 s, rising 1.3 K/s at the end |
+| measured | rate collapses, centre 35 to 95 C in 16 s | centre ~60 to 178 C between 35 and 47 s (boiling) |
+
+![Nesic-Vodnik 101 C with the crust physics](nesic_vodnik_101C_crust.png)
+
+![Nesic-Vodnik 178 C with the crust physics](nesic_vodnik_178C_crust.png)
+
+The second stage now starts: the centre heats once the crust closes, where v0.6.4 stayed at the wet bulb. It is still
+5-10 times slower than measured. At 8 cells/R the crust is 1-2 cells thick and the wet core keeps a free liquid
+volume; the meniscus only recedes into the crust one cell at a time. The crust also holds liquid that cannot move
+(16 nm Darcy drag, no capillary suction), so the core cannot drain to the surface or open a central void, which is a
+likely reason the measured centre heats so early (the thermocouple sits at the centre). Next: 12-16 cells/R on the big
+machine, and a capillary-pressure option for the liquid in the crust. The 178 C boiling stage needs a boiling model.
 
 ## Run sizing (M3 and M4 production)
 

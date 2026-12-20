@@ -25,6 +25,8 @@ const word kappaMixing = evapProperties.getOrDefault<word>("kappaMixing", "harmo
 // Interface evaporation module (libdemModules interfaceEvaporation): reads
 // its settings from evaporationProperties and owns the source fields
 interfaceEvaporation phaseChangeModel(mesh, evapProperties);
+// Radiation from hot surroundings (optional radiation subdictionary)
+const surfaceRadiation radiation(mesh, evapProperties);
 const bool evapActive = phaseChangeModel.evapActive;
 evapCoeffs& evap = phaseChangeModel.evap;
 const scalar pAmbient = phaseChangeModel.pAmbient;
