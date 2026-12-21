@@ -127,7 +127,7 @@ the water is gone.
 **101 C, 6 cells/R** (fresh run, gel-point lock at cMax 0.42 from 30 s, crust physics from 90 s; both branches
 from the same 90 s state), `nv101_suction.png`. The circulating drop is uniformly mixed and gels at once, so the
 liquid comes from the pores of the gel interior (without that path the suction did nothing). With suction the
-rate stays at 1.5-1.7e-8 kg/s to 132 s; without it falls to 1.25e-8 (-21% at 132 s); the centre stays 4 K cooler
+rate stays at 1.56-1.72e-8 kg/s to 132 s; without it falls to 1.25e-8 (20% lower at 132 s); the centre stays 4 K cooler
 (33 vs 37 C at 135 s), as the evaporating surface stays wet. The suction gives the constant-rate behaviour of the
 experiment after crust formation; the mass gap to the experiment is the first-stage rate (as at 178 C).
 
