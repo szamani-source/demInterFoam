@@ -118,7 +118,7 @@ crust: the wet front feeds the sheared rear crust), closes at 44 s; the fluid co
 52 s and a hollow shell remains (centre region alpha 0.5, all liquid in the crust layer). Up to 60 s the mass rate
 is that of v0.6.5 within 5% and the centre temperature the same: the drop is still in its constant-rate stage at
 this point, because the model's first-stage rate is 0.56 x the experiment (gas-side Nusselt number 19% low at
-8 cells/R, docs/nesicVodnik). From 60 s the pores of the crust interior feed the surface: the rate stays at
+8 cells/R, docs/nesicVodnik). From 60 s the pores of the crust interior feed the surface (this segment ran before the interior drain was limited to the pore liquid; transfers were demand-limited, so the rate is unaffected): the rate stays at
 3.1e-8 kg/s (v0.6.5 trend 2.6e-8). The water is used up at 72 s (liquid volume = solids volume), against ~40 s in
 the experiment. No cell boiled: the liquid that is left sits in the evaporating crust and stays at 55-66 C;
 liquid reaches the boiling point only once the drop is hotter than the wet bulb, which this model reaches after
