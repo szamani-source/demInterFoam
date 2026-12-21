@@ -751,6 +751,22 @@ Foam::scalar Foam::suspensionModel::capillarySuction
     scalar supply = 0, rMax = 0;
     forAll(a, celli)
     {
+        // Closed crust: the liquid in the pores of the gel/crust interior
+        // (crust cells with no evaporation of their own) also feeds the
+        // evaporating crust surface; it drains down to dry pores (a drop
+        // that gelled as a whole has no fluid core)
+        if
+        (
+            closed && sC[celli] > sMin && deficit[celli] <= 0
+         && evapRate[celli] <= 0 && a[celli] > alphaMin_
+        )
+        {
+            drainable[celli] = a[celli]*V[celli];
+            dist[celli] = mag(C[celli] - xv);
+            supply += drainable[celli];
+            rMax = max(rMax, dist[celli]);
+            continue;
+        }
         if (sC[celli] > 0 || a[celli] <= alphaMin_) continue;
         if (!closed && !freeL[celli]) continue;
         carryCell[celli] = closed && carry && cS_[celli] < cGel;

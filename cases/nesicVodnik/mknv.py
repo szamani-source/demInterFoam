@@ -22,11 +22,11 @@ knudsen, crustEvap: crust drying physics of the suspension module
        (Knudsen diffusion in the 16 nm pores; meniscus flux limited by the
        crust pore factor). radiation: grey exchange with surroundings at
        the air temperature (heated duct), emissivity as given.
-suction: capillary suction through the crust (v0.7.0): the crust gives back
+suction: capillary suction through the crust (v0.7.1): the crust gives back
        the liquid that evaporates from it, drained from the core (a void
        opens at the centre), capped by the Darcy flow that the pore
        capillary pressure can drive (suctionScale = F, sigma as the drop).
-boiling: bulk boiling of liquid above the boiling point (v0.7.0), vapour
+boiling: bulk boiling of liquid above the boiling point (v0.7.1), vapour
        vented through the gas side.
 DB   : Brownian diffusivity of the solids in the real drop; SE = Stokes-
        Einstein of a 16 nm sphere in water at the wet-bulb temperature.
