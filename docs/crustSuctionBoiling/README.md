@@ -94,3 +94,46 @@ Not with point (unresolved) particles (FatalError).
 Limitations. Suction runs in demInterFoam only (the suspension module is not in the compressible solver). Dissolved
 solute (soluteModel, v0.7.0) is not moved with the transferred liquid (a warning is printed when both are on). The
 crust permeability uses crustSolids() (crust plus any solute precipitate).
+
+## Verification
+
+- Options off: bit-identical to v0.6.5, field by field, in both solvers (crust shell test case and a compressible
+  drop), also after merging v0.7.0 (solute module).
+- Serial vs 3 processors (178 C shell-crust test, 4 cells/R, suction + boiling, closed crust, 1 s real): liquid
+  volume 1.4e-6 relative, crust solids 1e-10, boiled mass 6e-8; local maxima alpha 0.007, T 1.4 K, the same size
+  as the solver's own serial/parallel noise without these options (0.003, 1.0 K).
+- Boiling: boiled cells return to T_b exactly; first-step boiled mass of a superheated core within 6% of the
+  closed form (the gap is flow in the first step), compressible solver within 0.2%.
+- Liquid conservation (178 C run, 35-85 s): liquid volume follows the integrated evaporation to 1% (the same
+  drift as v0.6.5 without suction): the suction moves liquid, it does not create it.
+
+## Nesic-Vodnik runs (F = 100, quarter domain)
+
+Scripts: cases/crustSuctionBoiling (nvmass.py mass from the logs, centreT.py centre temperature from saved fields,
+budget.py liquid budget, liqsplit.py liquid in crust/core, compare_nv.py figures).
+
+**178 C, 8 cells/R** (restart of the v0.6.5 run at 35 s, knudsen + crustLimitedEvaporation + radiation as v0.6.5,
+plus suction and boiling), `nv178_suction_boiling.png`. The crust covers only 9-54% of the surface at first (open
+crust: the wet front feeds the sheared rear crust), closes at 44 s; the fluid core then drains into the crust by
+52 s and a hollow shell remains (centre region alpha 0.5, all liquid in the crust layer). Up to 60 s the mass rate
+is that of v0.6.5 within 5% and the centre temperature the same: the drop is still in its constant-rate stage at
+this point, because the model's first-stage rate is 0.56 x the experiment (gas-side Nusselt number 19% low at
+8 cells/R, docs/nesicVodnik). From 60 s the pores of the crust interior feed the surface: the rate stays at
+3.1e-8 kg/s (v0.6.5 trend 2.6e-8). The water is used up at 72 s (liquid volume = solids volume), against ~40 s in
+the experiment. No cell boiled: the liquid that is left sits in the evaporating crust and stays at 55-66 C;
+liquid reaches the boiling point only once the drop is hotter than the wet bulb, which this model reaches after
+the water is gone.
+
+**101 C, 6 cells/R** (fresh run, gel-point lock at cMax 0.42 from 30 s, crust physics from 90 s; both branches
+from the same 90 s state), `nv101_suction.png`. The circulating drop is uniformly mixed and gels at once, so the
+liquid comes from the pores of the gel interior (without that path the suction did nothing). With suction the
+rate stays at 1.5-1.7e-8 kg/s to 132 s; without it falls to 1.25e-8 (-21% at 132 s); the centre stays 4 K cooler
+(33 vs 37 C at 135 s), as the evaporating surface stays wet. The suction gives the constant-rate behaviour of the
+experiment after crust formation; the mass gap to the experiment is the first-stage rate (as at 178 C).
+
+**Known limitation (pre-existing, continuum module).** The VoF liquid fraction of a suspension or crust cell holds
+the solids volume too. Once a cell has lost its water the evaporation module goes on evaporating that solids volume
+as water: drop mass below the solids mass in the figures (178 C after 72 s), and no dry-crust temperature rise.
+Before the suction this happened only in the last surface cells; with suction the whole drop dries, so it shows.
+The suction itself drains crust pores only down to the solids volume. Next step: stop the evaporation of a cell at
+its solids volume (pore liquid exhausted -> dry crust conducts heat, the temperature jump of the experiment).

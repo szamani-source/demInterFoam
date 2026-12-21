@@ -758,10 +758,12 @@ Foam::scalar Foam::suspensionModel::capillarySuction
         if
         (
             closed && sC[celli] > sMin && deficit[celli] <= 0
-         && evapRate[celli] <= 0 && a[celli] > alphaMin_
+         && evapRate[celli] <= 0 && a[celli] > sC[celli] + alphaMin_
         )
         {
-            drainable[celli] = a[celli]*V[celli];
+            // the VoF liquid fraction of a crust cell holds the solids
+            // volume sCrust too: only the pore liquid above it drains
+            drainable[celli] = (a[celli] - sC[celli])*V[celli];
             dist[celli] = mag(C[celli] - xv);
             supply += drainable[celli];
             rMax = max(rMax, dist[celli]);
