@@ -13,5 +13,6 @@ evaporation/interfaceEvaporation.C
 suspension/suspensionModel.C
 heat/surfaceRadiation/surfaceRadiation.C
 crust/particleCrust.C
+solute/soluteModel.C
 
 LIB = $(FOAM_USER_LIBBIN)/libdemModules

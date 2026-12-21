@@ -10,6 +10,7 @@ EXE_INC = \
     -Iframe \
     -Ievaporation \
     -Isuspension \
+    -Isolute \
     -Icrust \
     -I$(FOAM_SOLVERS)/multiphase/VoF \
     -I$(LIB_SRC)/phaseSystemModels/twoPhaseInter/incompressibleInterPhaseTransportModel/lnInclude \

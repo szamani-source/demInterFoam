@@ -118,7 +118,7 @@ void Foam::interfaceEvaporation::correct
         label cellL, label cellG, scalar magSf, scalar deltaCoeff,
         scalar aL, scalar aG, scalar TL, scalar TG, scalar YG,
         scalar rhoG, scalar kL, scalar kG, scalar pG, scalar& Ys,
-        scalar fPore
+        scalar fPore, scalar aw
     ) -> scalar
     {
         scalar theta = 1;
@@ -136,7 +136,7 @@ void Foam::interfaceEvaporation::correct
             Ti = (wL*TL + wG*TG)/(wL + wG);
         }
 
-        Ys = evap.Ysat(Ti, pG);
+        Ys = evap.Ysat(Ti, pG, aw);
         const scalar Tf = 0.5*(Ti + TG);
         const scalar c =
             fPore*rhoG*evap.D(Tf, pG)*magSf*deltaCoeff/theta;          // kg/s
@@ -191,7 +191,8 @@ void Foam::interfaceEvaporation::correct
             L, G, magSf[facei], dC[facei],
             alpha1[L], alpha1[G], T[L], T[G], Yv[G],
             rho2[G], kappa1[L], kappa2[G], pAmbient, Ys,
-            poreFactorPtr ? (*poreFactorPtr)[G] : 1.0
+            poreFactorPtr ? (*poreFactorPtr)[G] : 1.0,
+            activityPtr ? (*activityPtr)[L] : 1.0
         );
         interfaceFace[facei] = 1;
         YsCell[L] = (YsCell[L] < 0) ? Ys : max(YsCell[L], Ys);
@@ -218,6 +219,12 @@ void Foam::interfaceEvaporation::correct
           ? poreFactorPtr->boundaryField()[patchi].patchNeighbourField()()
           : scalarField(fc.size(), 1.0)
         );
+        const scalarField awN
+        (
+            activityPtr
+          ? activityPtr->boundaryField()[patchi].patchNeighbourField()()
+          : scalarField(fc.size(), 1.0)
+        );
 
         forAll(fc, i)
         {
@@ -230,7 +237,8 @@ void Foam::interfaceEvaporation::correct
                 faceTransfer
                 (
                     c, -1, mSf[i], dCp[i], alpha1[c], aN[i], T[c], TN[i],
-                    YN[i], rN[i], kappa1[c], k2N[i], pAmbient, Ys, fN[i]
+                    YN[i], rN[i], kappa1[c], k2N[i], pAmbient, Ys, fN[i],
+                    activityPtr ? (*activityPtr)[c] : 1.0
                 );
                 YsCell[c] = (YsCell[c] < 0) ? Ys : max(YsCell[c], Ys);
             }
@@ -240,7 +248,7 @@ void Foam::interfaceEvaporation::correct
                 (
                     -1, c, mSf[i], dCp[i], aN[i], alpha1[c], TN[i], T[c],
                     Yv[c], rho2[c], k1N[i], kappa2[c], pAmbient, Ys,
-                    poreFactorPtr ? (*poreFactorPtr)[c] : 1.0
+                    poreFactorPtr ? (*poreFactorPtr)[c] : 1.0, awN[i]
                 );
             }
             interfaceFace.boundaryFieldRef()[patchi][i] = 1;
@@ -289,7 +297,10 @@ void Foam::interfaceEvaporation::correct
             const scalar Vl = a[celli]*V[celli];
             const scalar r = Foam::cbrt(3*Vl/(4*pi));
             const scalar Ti = T[celli];
-            const scalar Ys = evap.Ysat(Ti, pAmbient);
+            const scalar Ys = evap.Ysat
+            (
+                Ti, pAmbient, activityPtr ? (*activityPtr)[celli] : 1.0
+            );
             const scalar B = (Ys - Yv[celli])/max(1 - Ys, 1e-6);
             if (B <= 0) continue;
             scalar md =
@@ -316,7 +327,11 @@ void Foam::interfaceEvaporation::correct
             (
                 YsCell[celli] >= 0
               ? YsCell[celli]
-              : evap.Ysat(T[celli], pAmbient)
+              : evap.Ysat
+                (
+                    T[celli], pAmbient,
+                    activityPtr ? (*activityPtr)[celli] : 1.0
+                )
             );
         }
     }

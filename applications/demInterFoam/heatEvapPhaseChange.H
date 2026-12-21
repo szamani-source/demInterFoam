@@ -40,6 +40,11 @@ if (evapActive)
             phaseChangePtr().poreFactorPtr = &suspPtr->poreFactor();
         }
     }
+    if (solutePtr && solutePtr->activityActive())
+    {
+        // Solute module: vapour pressure lowering by the water activity
+        phaseChangePtr().activityPtr = &solutePtr->waterActivity();
+    }
     phaseChangePtr().correct
     (
         alpha1, alpha2, TPtr(), YvPtr(), rho1V, rho2V, k1V, k2V

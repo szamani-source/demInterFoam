@@ -54,6 +54,10 @@ public:
     //  factor of its gas-side cell, as the YEqn diffusion is (nullptr:
     //  unchanged)
     const volScalarField* poreFactorPtr = nullptr;
+    //- Optional water activity of the liquid (solute module): the
+    //  saturation pressure of a liquid cell is multiplied by its activity
+    //  (nullptr: pure liquid, unchanged)
+    const volScalarField* activityPtr = nullptr;
 
     volScalarField mDot;
     volScalarField psiG;
