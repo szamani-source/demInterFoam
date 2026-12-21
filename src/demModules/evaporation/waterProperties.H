@@ -45,10 +45,11 @@ struct evapCoeffs
         return pSatConst;
     }
 
-    //- Saturated vapour mass fraction at the interface
-    Foam::scalar Ysat(Foam::scalar T, Foam::scalar p) const
+    //- Saturated vapour mass fraction at the interface; aw: water activity
+    //  of the liquid (solute module; 1 = pure liquid)
+    Foam::scalar Ysat(Foam::scalar T, Foam::scalar p, Foam::scalar aw = 1) const
     {
-        const Foam::scalar X = Foam::min(pSat(T)/p, 0.999);
+        const Foam::scalar X = Foam::min(aw*pSat(T)/p, 0.999);
         return X*Wv/(X*Wv + (1 - X)*Wg);
     }
 

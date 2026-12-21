@@ -55,6 +55,7 @@ Description
 #include "interfaceEvaporation.H"
 #include "surfaceRadiation.H"
 #include "suspensionModel.H"
+#include "soluteModel.H"
 #include "dropFrame.H"
 #include "capillaryTimeStep.H"
 #include "isoAdvection.H"
@@ -86,6 +87,7 @@ int main(int argc, char *argv[])
     #include "createFields.H"
     #include "createHeatEvap.H"
     #include "createSuspension.H"
+    #include "createSolute.H"
     #include "refreshCoupledPatches.H"
     #include "createAlphaFluxes.H"
     #include "initCorrectPhi.H"
@@ -261,6 +263,14 @@ int main(int argc, char *argv[])
         if (suspPtr)
         {
             suspPtr->correct(alpha1, advector.alphaPhi(), muLSusp);
+        }
+        if (solutePtr)
+        {
+            solutePtr->correct
+            (
+                alpha1, advector.alphaPhi(),
+                evapActive ? phaseChangePtr.get() : nullptr
+            );
         }
 
         // --- Rigid-body forcing, particle force/torque, projection

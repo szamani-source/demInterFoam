@@ -410,7 +410,8 @@ Foam::suspensionModel::divExtraStress(volVectorField& U) const
     {
         // Kozeny-Carman drag of the fixed crust
         const volScalarField& mu = mesh_.lookupObject<volScalarField>("mu");
-        const volScalarField& sC = sCrustPtr_();
+        const tmp<volScalarField> tsC(crustSolids());
+        const volScalarField& sC = tsC();
         volScalarField::Internal beta
         (
             IOobject("crustDrag", mesh_.time().timeName(), mesh_),
@@ -438,7 +439,8 @@ void Foam::suspensionModel::updatePoreFactors
 
     const scalar R = 8314.462618;   // J/(kmol K)
     const scalar pi = constant::mathematical::pi;
-    const volScalarField& sC = sCrustPtr_();
+    const tmp<volScalarField> tsC(crustSolids());
+    const volScalarField& sC = tsC();
     volScalarField& fK = knudsenFactorPtr_.ref();
     volScalarField& fP = poreFactorPtr_.ref();
     forAll(fK, celli)
@@ -458,4 +460,17 @@ void Foam::suspensionModel::updatePoreFactors
     }
     fK.correctBoundaryConditions();
     fP.correctBoundaryConditions();
+}
+
+
+Foam::tmp<Foam::volScalarField> Foam::suspensionModel::crustSolids() const
+{
+    if (!extraSolidsPtr_)
+    {
+        return tmp<volScalarField>(sCrustPtr_());
+    }
+    return tmp<volScalarField>::New
+    (
+        "crustSolids", sCrustPtr_() + *extraSolidsPtr_
+    );
 }

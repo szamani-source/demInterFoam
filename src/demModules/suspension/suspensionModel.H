@@ -81,6 +81,11 @@ Description
                             // off: a meniscus inside the crust evaporates as
                             // a free surface (v0.6.4 behaviour)
 
+    Solute precipitate (soluteModel, constant/soluteProperties): with crust
+    true its crystal volume fraction sSolute is added to sCrust wherever
+    the fluid sees the crust (Kozeny-Carman drag, pore diffusion, Knudsen,
+    crust-limited evaporation); the particle locking is unchanged.
+
     Parallel: face terms are surfaceFields (processor and cyclic faces
     included); cS carries cyclic patches where the mesh has them.
 
@@ -122,6 +127,10 @@ class suspensionModel
     autoPtr<volScalarField> knudsenFactorPtr_;
     autoPtr<volScalarField> poreFactorPtr_;
 
+    //- Extra immobile solids of other modules (solute precipitate), added
+    //  to the crust solids the fluid sees (nullptr: none)
+    const volScalarField* extraSolidsPtr_ = nullptr;
+
 public:
 
     suspensionModel(const fvMesh& mesh, const volScalarField& alpha1);
@@ -144,6 +153,14 @@ public:
 
     //- Locked solids volume per cell volume (crust option)
     const volScalarField& sCrust() const { return sCrustPtr_(); }
+
+    //- Crust solids seen by the fluid (Darcy drag, pore diffusion,
+    //  Knudsen): sCrust plus any extra solids (solute precipitate)
+    tmp<volScalarField> crustSolids() const;
+
+    //- Add the immobile solids of another module (solute precipitate) to
+    //  the crust solids seen by the fluid
+    void setExtraSolids(const volScalarField& s) { extraSolidsPtr_ = &s; }
 
     scalar crustDiffusionExponent() const { return diffusionExponent_; }
 
