@@ -26,10 +26,18 @@ def probes(run, F):
     while os.path.exists(os.path.join(dirs[-1], "previous")):
         dirs.append(open(os.path.join(dirs[-1], "previous")).read().strip())
     rows = []
+    tStart = np.inf   # a run's own probes replace those of its previous run
     for dd in dirs:
+        own = []
         for f in glob.glob(os.path.join(dd, "postProcessing", "dropProbes", "*", "T")):
             a = np.loadtxt(f, comments="#")
-            rows.append(a[:, :2])
+            a = a.reshape(-1, a.shape[-1])[:, :2]
+            own.append(a[a[:, 0] < tStart])
+        if own:
+            own = np.concatenate(own)
+            if len(own):
+                rows.append(own)
+                tStart = min(tStart, own[:, 0].min())
     a = np.concatenate(rows)
     a = a[np.argsort(a[:, 0])]
     return a[:, 0]*F, a[:, 1] - 273.15
