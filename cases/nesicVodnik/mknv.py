@@ -9,7 +9,7 @@ arXiv 2402.13480).
 Usage: mknv.py <out> [case=101|178] [F=100] [cpr=8] [nProcs=4] [endReal=90]
                [cMax=0.64] [DB=SE] [crust=1] [diffusionExponent=1.5]
                [knudsen=0] [crustEvap=0] [radiation=0] [emissivity=0.95]
-               [suction=0] [suctionSolids=carry] [boiling=0]
+               [suction=0] [suctionSolids=carry] [boiling=0] [waterLimit=0]
 
 F    : drying acceleration as in cases/dryingDrop (liquid density / F,
        liquid viscosity kept). Real time = F x simulated time. Kept by the
@@ -26,6 +26,9 @@ suction: capillary suction through the crust (v0.7.1): the crust gives back
        the liquid that evaporates from it, drained from the core (a void
        opens at the centre), capped by the Darcy flow that the pore
        capillary pressure can drive (suctionScale = F, sigma as the drop).
+waterLimit: evaporation of a cell stops when its liquid fraction reaches the
+       solids volume it holds (v0.7.2): the drop dries to its solids mass,
+       dry cells keep their solids as a dry porous cake.
 boiling: bulk boiling of liquid above the boiling point (v0.7.1), vapour
        vented through the gas side.
 DB   : Brownian diffusivity of the solids in the real drop; SE = Stokes-
@@ -137,7 +140,8 @@ open(os.path.join(out, "constant/suspensionProperties"), "w").write(
     + ("knudsen true;\nmolWeightVapour 18.015;\n" if crust and opt.get("knudsen", "0") == "1" else "")
     + ("crustLimitedEvaporation true;\n" if crust and opt.get("crustEvap", "0") == "1" else "")
     + ("capillarySuction true;\nsuctionSigma %g;\nsuctionScale %g;\nsuctionSolids %s;\n"
-       % (sigma, F, opt.get("suctionSolids", "carry")) if crust and opt.get("suction", "0") == "1" else ""))
+       % (sigma, F, opt.get("suctionSolids", "carry")) if crust and opt.get("suction", "0") == "1" else "")
+    + ("waterLimit true;\n" if crust and opt.get("waterLimit", "0") == "1" else ""))
 with open(os.path.join(out, "constant/resolvedCouplingProperties"), "a") as fr:
     fr.write("unresolved false;\ncapillaryDtCoeff 1;\n")
 fs = open(os.path.join(out, "system/fvSchemes")).read()

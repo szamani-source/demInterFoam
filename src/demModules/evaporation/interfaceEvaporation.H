@@ -63,6 +63,13 @@ public:
     //  saturation pressure of a liquid cell is multiplied by its activity
     //  (nullptr: pure liquid, unchanged)
     const volScalarField* activityPtr = nullptr;
+    //- Optional water factor (suspension waterLimit): 1 while a cell holds
+    //  water, ramping to 0 as its liquid fraction reaches the solids volume
+    //  it holds. A face's coupling coefficient is multiplied by the factor
+    //  of its liquid-side cell, the gas-side cell's share of the sharp sink
+    //  by the factor of the gas-side cell, residual evaporation and the
+    //  Hardt-Wondra liquid sink by the cell's own factor (nullptr: unchanged)
+    const volScalarField* waterFactorPtr = nullptr;
 
     volScalarField mDot;
     volScalarField psiG;

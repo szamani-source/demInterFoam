@@ -182,6 +182,10 @@ class suspensionModel
     scalar molWeightVapour_, dPore_;
     autoPtr<volScalarField> knudsenFactorPtr_;
     autoPtr<volScalarField> poreFactorPtr_;
+    //- Water limit option: evaporation stops at the solids volume
+    bool waterLimit_;
+    scalar waterRamp_;
+    autoPtr<volScalarField> waterFactorPtr_;
 
     // Capillary suction through the crust
     bool suction_;
@@ -280,6 +284,16 @@ public:
 
     //- Pore factor (1 - s)^n f_K (1 outside the crust)
     const volScalarField& poreFactor() const { return poreFactorPtr_(); }
+
+    //- Water limit option on (needs crust)
+    bool waterLimit() const { return crust_ && waterLimit_; }
+
+    //- Update the water factor (1 while the cell holds water, ramping to
+    //  0 as alpha reaches the solids volume crustSolids + alpha c it holds)
+    //  and lock the solids of cells that have dried (into sCrust)
+    void updateWaterFactor(const volScalarField& alpha1);
+
+    const volScalarField& waterFactor() const { return waterFactorPtr_(); }
 };
 
 }

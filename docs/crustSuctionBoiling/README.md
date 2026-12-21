@@ -131,9 +131,44 @@ rate stays at 1.56-1.72e-8 kg/s to 132 s; without it falls to 1.25e-8 (20% lower
 (33 vs 37 C at 135 s), as the evaporating surface stays wet. The suction gives the constant-rate behaviour of the
 experiment after crust formation; the mass gap to the experiment is the first-stage rate (as at 178 C).
 
-**Known limitation (pre-existing, continuum module).** The VoF liquid fraction of a suspension or crust cell holds
+**Solids-volume evaporation (found here, fixed by `waterLimit`, v0.7.2).** The VoF liquid fraction of a suspension or crust cell holds
 the solids volume too. Once a cell has lost its water the evaporation module goes on evaporating that solids volume
 as water: drop mass below the solids mass in the figures (178 C after 72 s), and no dry-crust temperature rise.
 Before the suction this happened only in the last surface cells; with suction the whole drop dries, so it shows.
 The suction itself drains crust pores only down to the solids volume. Next step: stop the evaporation of a cell at
 its solids volume (pore liquid exhausted -> dry crust conducts heat, the temperature jump of the experiment).
+
+## Water limit (`suspensionProperties waterLimit true`, v0.7.2, needs crust)
+
+```
+waterLimit  true;    // evaporation of a cell stops at the solids volume it holds
+waterRamp   0.02;    // water share of the cell's liquid fraction over which the flux ramps to zero
+```
+
+The water of a cell is alpha - (crustSolids + alpha c). The suspension module writes a water factor
+wf = clamp(water/(waterRamp alpha), 0, 1) before the evaporation step (src/demModules/suspension,
+`updateWaterFactor`); the evaporation module (interfaceEvaporation `waterFactorPtr`) multiplies the coupling
+coefficient of each interface face by wf of its liquid-side cell (flux and latent heat), the gas-side cell's share
+of the sharp liquid sink by wf of that cell, residual (fragment) evaporation and the Hardt-Wondra liquid sink by
+the cell's own wf. A suspension cell whose water is used up locks its solids into sCrust (c = 0): the dry cake keeps
+its solids volume in the VoF fraction, with gas-filled pores, and no longer evaporates. Boiling and the suction's
+interior drain also stop at the solids volume. The drop then dries to its solids mass.
+
+Checks: off = bit-identical to v0.6.5 (all fields of the shell-crust case); serial vs 3 processors (shell crust
+with 10% water, suction + boiling + water limit) liquid volume 8e-8, crust solids 5e-7 relative, local alpha 0.003,
+T 0.8 K. Remaining (pre-existing): the VoF transport itself does not know the immobile crust solids, so flow
+through a crust cell can carry part of its solids volume out (seen in the 10%-water test; Darcy drag keeps it small
+in the Nesic-Vodnik crust); such a cell then simply stops evaporating.
+
+Nesic-Vodnik with the water limit (restarts of the v0.7.1 suction + boiling runs; `nv178_waterlimit.png`,
+`nv101_waterlimit.png`):
+- 178 C (8 cells/R, from 60 s): the drop dries at ~82 s, evaporation falls to zero and the centre jumps from 60 C
+  to 165 C within ~10 s (experiment: 57 to 170 C in ~8 s, at 37-45 s). The mass levels off.
+- 101 C (6 cells/R, from 135 s): dry at ~185 s, centre from 33 C to 99 C by 198 s (experiment: jump at 63-79 s).
+- The model now shows the measured shape (constant-rate drying through the crust, then a sharp temperature jump
+  when the water is gone), but 2.2-2.7x later than measured, because the first-stage drying rate is low
+  (gas-side Nusselt number 19% low at 6-8 cells/R; the 12/16 cells/R cluster runs test this).
+- The plateau mass is 0.16-0.23 mg below the solids mass: cells that had already lost part of their solids volume
+  before the restart with the water limit (v0.6.5-v0.7.1 physics from crust formation on). Runs with the water
+  limit from the start (the cluster kit) do not have this.
+- No cell boiled: the liquid is used up at the crust before any of it is above 100 C.
