@@ -93,6 +93,7 @@ Foam::suspensionModel::suspensionModel
     suctionTheta_ = dict_.getOrDefault<scalar>("suctionContactAngle", 0);
     suctionScale_ = dict_.getOrDefault<scalar>("suctionScale", 1);
     suctionCoverage_ = dict_.getOrDefault<scalar>("suctionCoverage", 0.9);
+    suctionMinSolids_ = dict_.getOrDefault<scalar>("suctionMinSolids", 0.1);
     suctionSolids_ = dict_.getOrDefault<word>("suctionSolids", "carry");
     if (suctionSolids_ != "carry" && suctionSolids_ != "stay")
     {
@@ -466,7 +467,8 @@ Foam::suspensionModel::divExtraStress(volVectorField& U) const
     {
         // Kozeny-Carman drag of the fixed crust
         const volScalarField& mu = mesh_.lookupObject<volScalarField>("mu");
-        const volScalarField& sC = sCrustPtr_();
+        const tmp<volScalarField> tsC(crustSolids());
+        const volScalarField& sC = tsC();
         volScalarField::Internal beta
         (
             IOobject("crustDrag", mesh_.time().timeName(), mesh_),
@@ -494,7 +496,8 @@ void Foam::suspensionModel::updatePoreFactors
 
     const scalar R = 8314.462618;   // J/(kmol K)
     const scalar pi = constant::mathematical::pi;
-    const volScalarField& sC = sCrustPtr_();
+    const tmp<volScalarField> tsC(crustSolids());
+    const volScalarField& sC = tsC();
     volScalarField& fK = knudsenFactorPtr_.ref();
     volScalarField& fP = poreFactorPtr_.ref();
     forAll(fK, celli)
@@ -565,15 +568,21 @@ Foam::scalar Foam::suspensionModel::capillarySuction
     const vectorField& C = mesh_.C();
     scalarField& a = alpha1.primitiveFieldRef();
     const volScalarField& sC = sCrustPtr_();
+    // Crust cells for suction: enough solids to form a porous matrix (the
+    // thin deposits left by cells that dried out do not count)
+    const scalar sMin = suctionMinSolids_*cLock_*cMax_;
     IOdictionary& st = suctionStatePtr_.ref();
     const scalar dt = mesh_.time().deltaTValue();
     const scalar pi = constant::mathematical::pi;
 
-    // Interface faces (alpha crosses 0.5), counted once from the liquid
-    // side: covered when the liquid-side cell is crust. Acrust is the
-    // meniscus area of the crust
+    // Interface faces (alpha crosses 0.5), counted once (coupled faces from
+    // the liquid side): covered when a crust cell is on either side (the
+    // meniscus may have receded into the crust: liquid core cell against a
+    // drained crust cell). Acrust is the meniscus area of the crust
     alpha1.correctBoundaryConditions();
     scalar Acrust = 0, Aall = 0, Vcrust = 0, sVcrust = 0;
+    // Liquid cells of the free (crust-less) part of the interface
+    boolList freeL(mesh_.nCells(), false);
     {
         const labelUList& own = mesh_.owner();
         const labelUList& nei = mesh_.neighbour();
@@ -582,15 +591,25 @@ Foam::scalar Foam::suspensionModel::capillarySuction
         {
             const label o = own[facei], n = nei[facei];
             if ((a[o] > 0.5) == (a[n] > 0.5)) continue;
-            const label L = (a[o] > 0.5) ? o : n;
             Aall += magSf[facei];
-            if (sC[L] > 0) Acrust += magSf[facei];
+            if (sC[o] > sMin || sC[n] > sMin)
+            {
+                Acrust += magSf[facei];
+            }
+            else
+            {
+                freeL[(a[o] > 0.5) ? o : n] = true;
+            }
         }
         forAll(alpha1.boundaryField(), patchi)
         {
             const fvPatchScalarField& pa = alpha1.boundaryField()[patchi];
             if (!pa.coupled()) continue;
             const scalarField aN(pa.patchNeighbourField());
+            const scalarField sN
+            (
+                sC.boundaryField()[patchi].patchNeighbourField()
+            );
             const labelUList& fc = mesh_.boundary()[patchi].faceCells();
             const scalarField& mSf = mesh_.boundary()[patchi].magSf();
             forAll(fc, i)
@@ -599,17 +618,30 @@ Foam::scalar Foam::suspensionModel::capillarySuction
                 if (a[c] > 0.5 && aN[i] <= 0.5)
                 {
                     Aall += mSf[i];
-                    if (sC[c] > 0) Acrust += mSf[i];
+                    if (sC[c] > sMin || sN[i] > sMin)
+                    {
+                        Acrust += mSf[i];
+                    }
+                    else
+                    {
+                        freeL[c] = true;
+                    }
                 }
             }
         }
     }
-    forAll(a, celli)
     {
-        if (sC[celli] > 0)
+        // Permeability from the solids the fluid sees (crust plus any
+        // solute precipitate)
+        const tmp<volScalarField> tsF(crustSolids());
+        const scalarField& sF = tsF().primitiveField();
+        forAll(a, celli)
         {
-            Vcrust += V[celli];
-            sVcrust += sC[celli]*V[celli];
+            if (sC[celli] > sMin)
+            {
+                Vcrust += V[celli];
+                sVcrust += sF[celli]*V[celli];
+            }
         }
     }
     reduce(Acrust, sumOp<scalar>());
@@ -618,13 +650,13 @@ Foam::scalar Foam::suspensionModel::capillarySuction
     reduce(sVcrust, sumOp<scalar>());
     const scalar coverage = Acrust/max(Aall, VSMALL);
 
+    // Open crust: the free part of the surface feeds the crust (it
+    // recedes). Closed crust (coverage reached once, latched): the core
+    // drains from the void centre
+    if (Vcrust <= 0) return 0;
     bool on = st.get<bool>("on");
-    if (!on)
+    if (!on && coverage >= suctionCoverage_)
     {
-        if (Vcrust <= 0 || coverage < suctionCoverage_)
-        {
-            return 0;
-        }
         on = true;
         st.set("on", true);
         if (voidCentreAuto_)
@@ -677,9 +709,10 @@ Foam::scalar Foam::suspensionModel::capillarySuction
             st.set("centre", xc);
         }
         Info<< "capillarySuction: crust covers " << coverage
-            << " of the interface: suction on, void centre "
-            << st.get<vector>("centre") << endl;
+            << " of the interface: closed, the core drains from the void"
+            << " centre " << st.get<vector>("centre") << endl;
     }
+    const bool closed = on;
 
     const vector xv = st.get<vector>("centre");
 
@@ -693,7 +726,7 @@ Foam::scalar Foam::suspensionModel::capillarySuction
     scalar demand = 0;
     forAll(a, celli)
     {
-        if (sC[celli] <= 0 || evapRate[celli] <= 0) continue;
+        if (sC[celli] <= sMin || evapRate[celli] <= 0) continue;
         const scalar aSat = min(sC[celli]/satC, 1.0);
         deficit[celli] = min
         (
@@ -719,12 +752,14 @@ Foam::scalar Foam::suspensionModel::capillarySuction
     forAll(a, celli)
     {
         if (sC[celli] > 0 || a[celli] <= alphaMin_) continue;
-        carryCell[celli] = carry && cS_[celli] < cGel;
+        if (!closed && !freeL[celli]) continue;
+        carryCell[celli] = closed && carry && cS_[celli] < cGel;
         drainable[celli] =
             carryCell[celli]
           ? a[celli]*V[celli]
           : max(a[celli] - resid[celli], 0.0)*V[celli];
-        dist[celli] = mag(C[celli] - xv);
+        // open crust: the free-surface cells share the drain evenly
+        dist[celli] = closed ? mag(C[celli] - xv) : 0;
         if (drainable[celli] > 0)
         {
             supply += drainable[celli];
@@ -762,7 +797,13 @@ Foam::scalar Foam::suspensionModel::capillarySuction
         };
         scalar rLo = 0, rHi = rMax*(1 + 1e-9) + VSMALL;
         scalar vLo = 0, vHi = supply;
-        for (label it = 0; it < 100 && rHi - rLo > 1e-9*rHi; ++it)
+        if (!closed) rHi = 1;   // all candidates at distance 0
+        for
+        (
+            label it = 0;
+            closed && it < 100 && rHi - rLo > 1e-9*rHi;
+            ++it
+        )
         {
             const scalar rm = 0.5*(rLo + rHi);
             const scalar vm = within(rm);
@@ -823,7 +864,7 @@ Foam::scalar Foam::suspensionModel::capillarySuction
             );
             forAll(isCrust, celli)
             {
-                isCrust[celli] = sC[celli] > 0 ? 1 : 0;
+                isCrust[celli] = sC[celli] > sMin ? 1 : 0;
             }
             isCrust.correctBoundaryConditions();
             boolList wall(mesh_.nCells(), false);
@@ -851,7 +892,7 @@ Foam::scalar Foam::suspensionModel::capillarySuction
             {
                 if
                 (
-                    !wall[celli] || sC[celli] > 0 || drainedCell[celli]
+                    !wall[celli] || sC[celli] > sMin || drainedCell[celli]
                  || a[celli] < 0.5
                 )
                 {
@@ -905,11 +946,25 @@ Foam::scalar Foam::suspensionModel::capillarySuction
         st.set("drainedVolume", st.get<scalar>("drainedVolume") + drained);
     }
 
-    Info<< "capillarySuction: coverage " << coverage << " demand " << demand
+    Info<< "capillarySuction: " << (closed ? "closed" : "open")
+        << " coverage " << coverage << " demand " << demand
         << " capacity " << Qmax*dt << " core supply " << supply
         << " transferred " << drained << " (void radius " << rDrain
         << ", total drained " << st.get<scalar>("drainedVolume")
         << ") Pc " << Pc << " k " << k << " crust s " << s << endl;
 
     return drained;
+}
+
+
+Foam::tmp<Foam::volScalarField> Foam::suspensionModel::crustSolids() const
+{
+    if (!extraSolidsPtr_)
+    {
+        return tmp<volScalarField>(sCrustPtr_());
+    }
+    return tmp<volScalarField>::New
+    (
+        "crustSolids", sCrustPtr_() + *extraSolidsPtr_
+    );
 }

@@ -6,6 +6,13 @@
 // Absent or off: nothing is done (bit-identical).
 if ((suspPtr && suspPtr->suctionActive()) || boilingPtr)
 {
+    if (solutePtr && runTime.timeIndex() == runTime.startTimeIndex() + 1)
+    {
+        WarningInFunction
+            << "solute module with capillary suction/boiling: the dissolved"
+            << " solute is not moved with the transferred liquid nor"
+            << " concentrated by boiling" << endl;
+    }
     const scalar rc1 = (rho1*cp1Heat).value();
     const scalar rc2 = (rho2*cp2Heat).value();
     if (suspPtr && suspPtr->suctionActive())

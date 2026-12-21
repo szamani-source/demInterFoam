@@ -14,5 +14,6 @@ suspension/suspensionModel.C
 heat/surfaceRadiation/surfaceRadiation.C
 heat/boiling/bulkBoiling.C
 crust/particleCrust.C
+solute/soluteModel.C
 
 LIB = $(FOAM_USER_LIBBIN)/libdemModules

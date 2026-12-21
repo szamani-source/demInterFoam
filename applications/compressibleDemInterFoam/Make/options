@@ -12,6 +12,7 @@ EXE_INC = \
     -I../../src/demModules/frame \
     -I../../src/demModules/evaporation \
     -I../../src/demModules/crust \
+    -I../../src/demModules/solute \
     -I. \
     -I$(FOAM_SOLVERS)/multiphase/VoF \
     -I$(FOAM_SOLVERS)/multiphase/compressibleInterFoam/twoPhaseMixtureThermo \

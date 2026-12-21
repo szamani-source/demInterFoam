@@ -22,6 +22,7 @@ Both link **`src/demModules` (libdemModules)**. Every capability is a module swi
 | Capillary time-step limit (Brackbill) | `interface/capillaryTimeStep` | `capillaryDtCoeff` | option, default 0 = off (in `evaporationProperties` or `resolvedCouplingProperties`) | default 1 |
 | Periodic / processor boundaries (plicRDFperiodic, coupled-patch refresh, periodic images) | `interface/plicRDFperiodic`, `boundaries/*` | `reconstructionScheme plicRDFperiodic` | yes | yes |
 | Reference pressure (gauge `p_rgh`) | solver | `constant/pRef` (optional) | n/a (p_rgh is gauge already) | yes |
+| Dissolved solids (solute transport, surface enrichment, water activity, precipitation into the crust, solutal Marangoni), see `docs/solute/README.md` | `solute/soluteModel` | `constant/soluteProperties` | yes | yes (no crust feedback: no suspension module yet) |
 
 demInterFoam without `constant/evaporationProperties` is bit-identical to the validated solver (parallelBoundaryTests logs).
 

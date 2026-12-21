@@ -58,6 +58,7 @@ Description
 #include "fvcSmooth.H"
 #include "dynamicRefineFvMesh.H"
 #include "isoAdvection.H"
+#include "soluteModel.H"
 #include "twoPhaseMixtureThermo.H"
 #include "harmonic.H"
 #include "rhoReactionThermo.H"
@@ -93,6 +94,7 @@ int main(int argc, char *argv[])
     #include "initContinuityErrs.H"
     #include "createDyMControls.H"
     #include "createFields.H"
+    #include "createSolute.H"
     #include "refreshCoupledPatches.H"
     #include "createUf.H"
     #include "CourantNo.H"
@@ -229,6 +231,13 @@ int main(int argc, char *argv[])
 
             #include "alphaControls.H"
             #include "compressibleAlphaEqnSubCycle.H"
+
+            // Solute module: transport with the liquid flux of the final
+            // alpha advection of the step
+            if (solutePtr && pimple.finalIter())
+            {
+                solutePtr->correct(alpha1, alphaPhi1, &phaseChangeModel);
+            }
 
             turbulence.correctPhasePhi();
 

@@ -59,6 +59,10 @@ public:
     //  evaporation source, as pure vapour at ventT (0: unchanged)
     scalar ventMass = 0;
     scalar ventT = 373.15;
+    //- Optional water activity of the liquid (solute module): the
+    //  saturation pressure of a liquid cell is multiplied by its activity
+    //  (nullptr: pure liquid, unchanged)
+    const volScalarField* activityPtr = nullptr;
 
     volScalarField mDot;
     volScalarField psiG;

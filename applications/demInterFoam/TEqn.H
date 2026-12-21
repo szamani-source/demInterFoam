@@ -83,7 +83,7 @@ if (solveEnergy)
             phiC.primitiveFieldRef() = max
             (
                 alpha1.primitiveField(),
-                min(suspPtr->sCrust().primitiveField()/0.1, 1.0)
+                min(suspPtr->crustSolids()().primitiveField()/0.1, 1.0)
             );
             phiC.correctBoundaryConditions();
         }
