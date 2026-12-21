@@ -88,6 +88,14 @@ Foam::suspensionModel::suspensionModel
         dict_.getOrDefault<bool>("crustLimitedEvaporation", false);
     molWeightVapour_ = dict_.getOrDefault<scalar>("molWeightVapour", 18.015);
     dPore_ = dict_.getOrDefault<scalar>("dPore", 0);
+    waterLimit_ = dict_.getOrDefault<bool>("waterLimit", false);
+    waterRamp_ = dict_.getOrDefault<scalar>("waterRamp", 0.02);
+    if (waterLimit_ && !crust_)
+    {
+        FatalIOErrorInFunction(dict_)
+            << "waterLimit needs crust true (dried solids go to sCrust)"
+            << exit(FatalIOError);
+    }
     suction_ = dict_.getOrDefault<bool>("capillarySuction", false);
     suctionSigma_ = dict_.getOrDefault<scalar>("suctionSigma", 0.072);
     suctionTheta_ = dict_.getOrDefault<scalar>("suctionContactAngle", 0);
@@ -144,6 +152,16 @@ Foam::suspensionModel::suspensionModel
                 << " (M " << molWeightVapour_ << ", dPore " << dPore_
                 << "), crustLimitedEvaporation " << crustLimitedEvaporation_
                 << endl;
+        }
+        if (waterLimit_)
+        {
+            waterFactorPtr_.reset
+            (
+                new volScalarField("waterFactor", sCrustPtr_())
+            );
+            waterFactorPtr_.ref() = dimensionedScalar(dimless, 1);
+            Info<< "suspension: water limit on (evaporation stops at the "
+                << "solids volume), waterRamp " << waterRamp_ << endl;
         }
         if (suction_)
         {
@@ -529,7 +547,15 @@ Foam::tmp<Foam::scalarField> Foam::suspensionModel::residualFraction
     scalarField& r = tr.ref();
     forAll(r, celli)
     {
-        if (crust_ && sCrustPtr_()[celli] > 0) continue;
+        if (crust_ && sCrustPtr_()[celli] > 0)
+        {
+            // crust: its solids volume (water limit), else nothing
+            if (waterLimit_)
+            {
+                r[celli] = min(sCrustPtr_()[celli], max(alpha1[celli], 0.0));
+            }
+            continue;
+        }
         r[celli] =
             max(alpha1[celli], 0.0)*min(max(cS_[celli], 0.0)/cMax_, 1.0);
     }
@@ -985,4 +1011,42 @@ Foam::tmp<Foam::volScalarField> Foam::suspensionModel::crustSolids() const
     (
         "crustSolids", sCrustPtr_() + *extraSolidsPtr_
     );
+}
+
+
+void Foam::suspensionModel::updateWaterFactor(const volScalarField& alpha1)
+{
+    if (!waterLimit()) return;
+
+    // The VoF liquid fraction of a suspension cell holds its solids volume
+    // alpha c, that of a crust cell its crust solids: the water is the rest.
+    // A cell whose water is used up keeps its solids volume (dry cake,
+    // gas-filled pores) and stops evaporating
+    const scalarField& a = alpha1.primitiveField();
+    volScalarField& sC = sCrustPtr_.ref();
+    volScalarField& wf = waterFactorPtr_.ref();
+    const tmp<volScalarField> tsF(crustSolids());
+    const scalarField& sF = tsF().primitiveField();
+    label nDried = 0;
+    forAll(a, celli)
+    {
+        const scalar ai = max(a[celli], 0.0);
+        const scalar solids = sF[celli] + ai*max(cS_[celli], 0.0);
+        const scalar w = ai - solids;
+        const scalar f =
+            ai > VSMALL ? min(max(w/(waterRamp_*ai), 0.0), 1.0) : 0.0;
+        wf[celli] = f;
+        if (f <= 0 && cS_[celli] > 0 && ai > alphaMin_)
+        {
+            // dried suspension cell: its solids stay where they are
+            sC[celli] += ai*cS_[celli];
+            cS_[celli] = 0;
+            ++nDried;
+        }
+    }
+    sC.correctBoundaryConditions();
+    cS_.correctBoundaryConditions();
+    wf.correctBoundaryConditions();
+    reduce(nDried, sumOp<label>());
+    if (nDried) Info<< "suspension: " << nDried << " cells dried" << endl;
 }

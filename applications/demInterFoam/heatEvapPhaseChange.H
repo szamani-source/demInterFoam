@@ -40,6 +40,12 @@ if (evapActive)
             phaseChangePtr().poreFactorPtr = &suspPtr->poreFactor();
         }
     }
+    if (suspPtr && suspPtr->waterLimit())
+    {
+        // Evaporation stops at the solids volume a cell holds
+        suspPtr->updateWaterFactor(alpha1);
+        phaseChangePtr().waterFactorPtr = &suspPtr->waterFactor();
+    }
     if (solutePtr && solutePtr->activityActive())
     {
         // Solute module: vapour pressure lowering by the water activity

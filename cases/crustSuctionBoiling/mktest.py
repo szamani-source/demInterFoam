@@ -7,7 +7,7 @@ drop, continuum suspension with crust, Knudsen + crust-limited evaporation).
 Usage: mktest.py <out> [case=178] [cpr=4] [nProcs=1] [F=100]
                  [shell=0.75] [cCore=0.3] [sShell=0.4]
                  [suction=0|1] [scale=F] [coverage=0.9]
-                 [boiling=0|1] [Tliquid=<K>] [radiation=0]
+                 [boiling=0|1] [Tliquid=<K>] [radiation=0] [waterLimit=0|1]
 
 shell : inner radius / R0 of a crust laid down at t = 0 (0 = no crust):
         cells with alpha >= 0.5 and centre radius >= shell R0 get
@@ -32,6 +32,8 @@ with open(os.path.join(out, "constant/suspensionProperties"), "a") as f:
     if opt.get("suction", "0") == "1":
         f.write("capillarySuction true;\nsuctionSigma 0.0705;\nsuctionScale %s;\nsuctionCoverage %s;\n"
                 % (opt.get("scale", F), opt.get("coverage", "0.9")))
+    if opt.get("waterLimit", "0") == "1":
+        f.write("waterLimit true;\n")
 with open(os.path.join(out, "constant/evaporationProperties"), "a") as f:
     if opt.get("boiling", "0") == "1":
         f.write("boiling { active true; }\n")
