@@ -1,5 +1,7 @@
 # demInterFoam cluster package
 
+A Claude agent on the cluster can do all of this: see `CLAUDE.md`.
+
 Everything needed to build and run the demInterFoam cases on a cluster that has no OpenFOAM:
 the OpenFOAM v2606 source, the ThirdParty sources it needs (scotch, and Open MPI as a fallback),
 flex, the solver source (`solver/`, version in `solver/VERSION`), and ready-to-run cases (`cases/`).

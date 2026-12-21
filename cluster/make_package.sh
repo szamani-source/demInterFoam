@@ -9,7 +9,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$1"; SRC="$2"; CASES="${3:-}"
 [ -n "$OUT" ] && [ -d "$SRC" ] || { echo "usage: $0 <out-dir> <sources-dir> [<cases-dir>]"; exit 1; }
 mkdir -p "$OUT/sources" "$OUT/solver" "$OUT/cases"
-cp "$REPO"/cluster/{config.sh,install.sh,run_cases.sh,extract.sh,README.md} "$OUT/"
+cp "$REPO"/cluster/{config.sh,install.sh,run_cases.sh,extract.sh,README.md,CLAUDE.md} "$OUT/"
 cp -r "$REPO/cluster/scripts" "$OUT/"
 chmod +x "$OUT"/*.sh "$OUT"/scripts/*.sh
 # OpenFOAM and ThirdParty sources stored as plain tar: the package itself is shipped as .tar.xz, which
