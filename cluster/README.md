@@ -45,7 +45,7 @@ If it stops, fix the cause and run it again: it continues where it stopped.
 
 ## Cases
 
-See `cases/list.txt` (cores and CPU-hour estimates; about 2,300 CPU-hours in total, the biggest single
+See `cases/list.txt` (cores and CPU-hour estimates; about 4,600 CPU-hours in total for 21 cases, the biggest single
 run ~600). Every case ships with its mesh and initial fields, ready to run.
 
 | case | what |
@@ -54,6 +54,7 @@ run ~600). Every case ships with its mesh and initial fields, ready to run.
 | `nv101_cpr16`, `nv178_cpr16` | the same at 16 cells per radius (grid convergence of the gas-side heat transfer) |
 | `t2_cpr5_F1/5/20/50` | M3 test-2 drying drop (50 um water drop, 58 x 3 um silica, explicit DEM, 150 C still air) at real surface tension, 5 cells per radius, drying acceleration F = 1 (none), 5, 20, 50 |
 | `t2_cpr10_F1/5/20/50` | the same at 10 cells per radius |
+| `t2m_cpr10_F1_*`, `t2m_cpr10_F20_*`, `t2m_cpr5_F1_*` | four-method comparison: the same drop with coarse-grained DEM (`cg2`), MP-PIC (`mppic2`) and the continuum suspension (`cont`); DEM is the matching `t2_*` case |
 
 Nesic-Vodnik cases: validated demInterFoam defaults (paraboloid curvature, potential surface-tension force,
 geometric PLIC face fraction), continuum suspension with crust, Knudsen diffusion, crust-limited evaporation
@@ -66,7 +67,7 @@ Brownian motion), symmetry images in the contact search.
 `./extract.sh` writes one archive (`results_<date>_results.tar.gz`). It holds a compact table of each solver
 log (one row per 10 time steps), the probe data, the settings, selected fields every 10 s of real time
 (Nesic-Vodnik) or every 5th save (test 2), all particles at every save, and everything at the last time.
-Expect a few hundred MB for all 12 cases. Full solver logs and the mesh stay on the cluster.
+Expect a few hundred MB for all 21 cases. Full solver logs and the mesh stay on the cluster.
 `./extract.sh quick` is a few MB (logs and probes only) if you want to send progress early.
 
 ## If something fails

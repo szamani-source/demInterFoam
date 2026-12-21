@@ -14,7 +14,7 @@ Read `README.md` once for the overview. Then follow this order.
 - Scheduler: `command -v sbatch` (Slurm) or `qsub` (PBS). Slurm: `sinfo -s` for partitions, `sacctmgr show assoc user=$USER format=account,partition` for accounts.
 - Cores per node: `sinfo -o "%P %c %m %l"` (Slurm) or ask.
 - Space: `df -h $HOME` and the scratch file system (`echo $SCRATCH`, `/scratch/$USER`, ...). The build needs ~5 GB, the runs
-  a few GB each (12 cases: plan ~60 GB). Put `RUN_DIR` on scratch if home is small.
+  a few GB each (21 cases: plan ~100 GB). Put `RUN_DIR` on scratch if home is small.
 - Check the transfer: `cd ..; sha256sum -c demInterFoam-cluster.tar.xz.sha256` if the checksum file came along.
 
 ## 2. Configure
@@ -51,7 +51,7 @@ Troubleshooting the build:
 
 ```
 ./run_cases.sh list
-./run_cases.sh submit            # all 12 cases, one job each; or name cases to run a subset
+./run_cases.sh submit            # all 21 cases, one job each; or name cases to run a subset
 ./run_cases.sh status            # latest saved time vs end time, per case
 ```
 - Jobs are restartable. On Slurm each job writes its state 10 min before the wall-time limit and resubmits itself
@@ -76,12 +76,13 @@ Troubleshooting runs:
 
 ```
 ./extract.sh quick       # a few MB: logs tables + probes + settings (progress / debugging)
-./extract.sh             # final: results_<date>_results.tar.gz (a few hundred MB for all 12 cases)
+./extract.sh             # final: results_<date>_results.tar.gz (a few hundred MB for all 21 cases)
 ```
 Give the person the path of the newest `results_*_results.tar.gz` (and the `quick` one if a case failed). That one
 file is all that must be carried back. Do not delete `runs/` until the owner confirms the results arrived.
 
 ## Expected cost (estimates)
 
-About 2,300 CPU-hours in total; the largest single case `t2_cpr10_F1` ~600 CPU-h, `nv101_cpr16` ~550 CPU-h.
+About 4,600 CPU-hours in total; the largest single cases (`t2_cpr10_F1`, `t2m_cpr10_F1_*`) ~600 CPU-h each, `nv101_cpr16` ~550 CPU-h.
+Serial (1-core) runs also work (`NPROCS=1`).
 Wall time with the default cores: ~1-2 days if all jobs run concurrently.

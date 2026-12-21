@@ -14,6 +14,7 @@ PKG_DIR="$(cd "$(dirname "$0")" && pwd)"; export PKG_DIR
 . "$PKG_DIR/scripts/env.sh"
 EXTRACT_EVERY="${EXTRACT_EVERY:-5}"        # every 5th saved time (the cases save every 2 s real time)
 LOG_EVERY="${LOG_EVERY:-10}"               # one row per 10 time steps in the log table
+POST_TIMES="${POST_TIMES:-2000}"           # postProcessing files over 5 MB: keep 2000 evenly spaced times
 mode=results
 if [ "$1" = quick ] || [ "$1" = results ]; then mode="$1"; shift; fi
 [ -d "$RUN_DIR" ] || { echo "no run folder $RUN_DIR"; exit 1; }
@@ -44,7 +45,19 @@ for c in $sel; do
       cp -p .ncores .solver .stages .endTime DONE FAILED params.json run.out job*.out "$o/" 2>/dev/null
       cp -rp system "$o/"
       mkdir -p "$o/constant"; find constant -maxdepth 1 -type f -exec cp -p {} "$o/constant/" \;
-      [ -d postProcessing ] && cp -rp postProcessing "$o/"
+      if [ -d postProcessing ]; then
+          cp -rp postProcessing "$o/"
+          # per-step monitor files grow to GB in long particle runs (particles.dat holds every particle at every
+          # step): keep at most POST_TIMES evenly spaced times (all rows of each kept time) plus the last time
+          find "$o/postProcessing" -type f -size +5M | while read -r f; do
+              awk -v keep="$POST_TIMES" '
+                  NR == FNR { if ($1 !~ /^#/ && $1 != last) { n++; last = $1 }; next }
+                  FNR == 1 { k = int((n + keep - 1)/keep); if (k < 1) k = 1; i = 0; last = "" }
+                  $1 ~ /^#/ { print; next }
+                  { if ($1 != last) { i++; last = $1 } ; if ((i - 1) % k == 0 || i == n) print }
+              ' "$f" "$f" > "$f.thin" && mv "$f.thin" "$f"
+          done
+      fi
       for L in log.*; do
           [ -f "$L" ] || continue
           case "$L" in
