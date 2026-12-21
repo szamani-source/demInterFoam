@@ -12,6 +12,7 @@ interface/capillaryTimeStep/capillaryTimeStep.C
 evaporation/interfaceEvaporation.C
 suspension/suspensionModel.C
 heat/surfaceRadiation/surfaceRadiation.C
+heat/boiling/bulkBoiling.C
 crust/particleCrust.C
 
 LIB = $(FOAM_USER_LIBBIN)/libdemModules

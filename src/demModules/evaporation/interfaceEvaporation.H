@@ -54,6 +54,11 @@ public:
     //  factor of its gas-side cell, as the YEqn diffusion is (nullptr:
     //  unchanged)
     const volScalarField* poreFactorPtr = nullptr;
+    //- Vapour vented by bulk boiling (bulkBoiling) in the previous step
+    //  [kg/s], added to the gas-side vapour source with the shape of the
+    //  evaporation source, as pure vapour at ventT (0: unchanged)
+    scalar ventMass = 0;
+    scalar ventT = 373.15;
 
     volScalarField mDot;
     volScalarField psiG;

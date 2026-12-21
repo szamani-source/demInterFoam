@@ -4,6 +4,7 @@
 #   ./install.sh            build everything (resumes where it stopped if run again)
 #   ./install.sh check      only check the prerequisites
 #   ./install.sh test       only run the short smoke test of an existing build
+#   ./install.sh solver     rebuild only the solver (after unpacking an update kit), then the smoke test
 #
 # Settings: config.sh (or on the command line, e.g. BUILD_JOBS=32 MPI=openmpi ./install.sh).
 # Log: install.log in the package folder. On a cluster, run it on a login node or in an
@@ -220,6 +221,14 @@ smoke_test() {
 case "$STEP" in
     check) check;;
     test)  smoke_test;;
+    solver)
+        # after unpacking an update kit over the package folder: rebuild only
+        # the solver (OpenFOAM stays as installed), then the smoke test
+        say "demInterFoam solver update -> $PREFIX"
+        build_solver
+        smoke_test
+        say "SOLVER UPDATED. Next: ./run_cases.sh list"
+        ;;
     all)
         say "demInterFoam cluster package install -> $PREFIX"
         check
@@ -231,5 +240,5 @@ case "$STEP" in
         smoke_test
         say "ALL DONE. Next: ./run_cases.sh list"
         ;;
-    *) die "unknown step '$STEP' (use: check | test | nothing)";;
+    *) die "unknown step '$STEP' (use: check | test | solver | nothing)";;
 esac

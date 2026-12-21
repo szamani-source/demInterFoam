@@ -1,3 +1,6 @@
+#ifndef demModules_waterProperties_H
+#define demModules_waterProperties_H
+
 // Saturation pressure, latent heat and vapour diffusivity used by the
 // interface mass-transfer model of evapInterFoam.
 
@@ -67,3 +70,5 @@ struct evapCoeffs
         return D0*Foam::pow(T/TD0, nD)*(pD0/p);
     }
 };
+
+#endif

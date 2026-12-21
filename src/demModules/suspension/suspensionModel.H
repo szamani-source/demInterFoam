@@ -81,6 +81,46 @@ Description
                             // off: a meniscus inside the crust evaporates as
                             // a free surface (v0.6.4 behaviour)
 
+    Capillary suction through the crust (all default off; needs crust
+    true), capillarySuction true:
+        Liquid held in the crust pores is pulled to the evaporating outer
+        surface by capillary pressure, and the wet core drains to feed it,
+        so the crust stays wet (constant-rate drying continues) while a
+        void opens in the core. Sub-grid model: each step the crust cells
+        that are wet-connected (a face neighbour holds alpha >= 0.5) are
+        refilled to their saturated level alphaSat = sCrust/(cLock cMax)
+        (the suspension fraction they had when they locked), and the same
+        liquid volume is drained from the core (non-crust cells), nearest
+        to the void centre first, down to packing (c = cMax). The transfer
+        conserves the liquid volume exactly and is divergence-free (gas
+        replaces the drained liquid, as in a cavitating or air-entry void),
+        so the pressure equation is untouched. The transfer is capped by
+        the Darcy flow that the capillary pressure can drive through the
+        crust:
+            Q_max = scale k P_c A^2/(mu V_crust),
+            k = dCrust^2 (1 - s)^3/(180 s^2)  (Kozeny-Carman, mean crust s),
+            P_c = 4 sigma cos(theta)/d_pore,
+        A = meniscus area in the crust (faces where alpha crosses 0.5 with
+        a crust cell on the liquid side), V_crust/A = crust thickness. When the cap or an empty core limits the supply,
+        the meniscus recedes into the crust as before (falling rate).
+        The suction starts once the crust covers suctionCoverage of the
+        interface area (those faces) and then stays on (state in <time>/uniform).
+        Liquid carries its enthalpy to the crust cell it refills.
+        capillarySuction    false;
+        suctionSigma        0.072;  // N/m, surface tension in the pores
+        suctionContactAngle 0;      // deg, liquid-solid contact angle
+        suctionScale        1;      // multiplies Q_max: set to the drying
+                                    // acceleration F of a scaled run
+                                    // (rho/F makes the volume demand F
+                                    // times larger; Darcy flow is not
+                                    // sped up)
+        suctionCoverage     0.9;    // crust share of the interface area
+                                    // that starts the suction
+        suctionSolids       carry;  // or stay (solids never move)
+        voidCentre          auto;   // or (x y z): where the void opens;
+                                    // auto = centroid of the core liquid,
+                                    // projected onto symmetry planes
+
     Parallel: face terms are surfaceFields (processor and cyclic faces
     included); cS carries cyclic patches where the mesh has them.
 
@@ -93,6 +133,7 @@ Description
 #include "surfaceFields.H"
 #include "fvMesh.H"
 #include "fvMatrices.H"
+#include "IOdictionary.H"
 
 namespace Foam
 {
@@ -121,6 +162,15 @@ class suspensionModel
     scalar molWeightVapour_, dPore_;
     autoPtr<volScalarField> knudsenFactorPtr_;
     autoPtr<volScalarField> poreFactorPtr_;
+
+    // Capillary suction through the crust
+    bool suction_;
+    scalar suctionSigma_, suctionTheta_, suctionScale_, suctionCoverage_;
+    bool voidCentreAuto_;
+    word suctionSolids_;
+    //- Suction state (on, void centre, drained volume), written to
+    //  <time>/uniform/capillarySuction
+    autoPtr<IOdictionary> suctionStatePtr_;
 
 public:
 
@@ -155,6 +205,38 @@ public:
     {
         return crust_ && crustLimitedEvaporation_;
     }
+
+    //- Capillary suction option on
+    bool suctionActive() const { return crust_ && suction_; }
+
+    //- Capillary suction step (after correct): give the crust cells back
+    //  the liquid they evaporated (evapRate: liquid volume sink of the
+    //  evaporation per cell volume in this step [1/s]), drained
+    //  from the core, capped by the Darcy capacity. alpha1 and
+    //  c are changed in place; T (optional, may be nullptr) gets the
+    //  enthalpy carried by the liquid. rhoCp1/rhoCp2: volumetric heat
+    //  capacities of the phases. Returns the transferred volume [m3].
+    scalar capillarySuction
+    (
+        volScalarField& alpha1,
+        const scalar muL,
+        const scalarField& evapRate,
+        volScalarField* T,
+        const scalar rhoCp1,
+        const scalar rhoCp2
+    );
+
+    //- Volume fraction of a cell that cannot boil or drain: the solids
+    //  packing alpha c/cMax of a suspension cell (0 in crust cells, whose
+    //  alpha is the wetness of the pores, as for the evaporation)
+    tmp<scalarField> residualFraction(const volScalarField& alpha1) const;
+
+    //- Keep the solids of a cell whose alpha changed from a0 to a1
+    //  (c = a0 c0/a1); crust cells are untouched
+    void concentrate(const label celli, const scalar a0, const scalar a1);
+
+    //- Coupled values of c after concentrate()
+    void correctConcentration() { cS_.correctBoundaryConditions(); }
 
     //- Update the pore factors from the gas temperature and the molecular
     //  vapour diffusivity D [m2/s] (cell fields)

@@ -54,6 +54,7 @@ Description
 #include "resolvedCoupling.H"
 #include "interfaceEvaporation.H"
 #include "surfaceRadiation.H"
+#include "bulkBoiling.H"
 #include "suspensionModel.H"
 #include "dropFrame.H"
 #include "capillaryTimeStep.H"
@@ -262,6 +263,7 @@ int main(int argc, char *argv[])
         {
             suspPtr->correct(alpha1, advector.alphaPhi(), muLSusp);
         }
+        #include "suctionBoiling.H"
 
         // --- Rigid-body forcing, particle force/torque, projection
         scalar tc4 = runTime.elapsedCpuTime();

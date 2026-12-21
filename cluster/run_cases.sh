@@ -15,13 +15,15 @@ PKG_DIR="$(cd "$(dirname "$0")" && pwd)"; export PKG_DIR
 . "$PKG_DIR/config.sh"
 MAX_RESUBMIT="${MAX_RESUBMIT:-10}"
 LIST="$PKG_DIR/cases/list.txt"
+# all case lists: list.txt of the package plus list_*.txt of update kits
+lists() { cat "$PKG_DIR"/cases/list.txt "$PKG_DIR"/cases/list_*.txt 2>/dev/null; }
 cmd="${1:-list}"; shift || true
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 # list.txt columns: name  cores  solver  cpu_hours  description
-cases_in_list() { grep -v '^\s*#' "$LIST" | awk 'NF{print $1}'; }
-field() { grep -v '^\s*#' "$LIST" | awk -v n="$1" -v c="$2" '$1==n{print $c}'; }
+cases_in_list() { lists | grep -v '^\s*#' | awk 'NF{print $1}'; }
+field() { lists | grep -v '^\s*#' | awk -v n="$1" -v c="$2" '$1==n{print $c}'; }
 
 scheduler() {
     if [ "$SCHEDULER" != auto ]; then echo "$SCHEDULER"; return; fi
@@ -85,7 +87,7 @@ case "$cmd" in
 list)
     [ -f "$LIST" ] || die "no $LIST"
     printf '%-22s %6s  %-26s %9s  %s\n' case cores solver CPU-hours description
-    grep -v '^\s*#' "$LIST" | awk 'NF{d=""; for(i=5;i<=NF;i++) d=d" "$i; printf "%-22s %6s  %-26s %9s %s\n",$1,$2,$3,$4,d}'
+    lists | grep -v '^\s*#' | awk 'NF{d=""; for(i=5;i<=NF;i++) d=d" "$i; printf "%-22s %6s  %-26s %9s %s\n",$1,$2,$3,$4,d}'
     echo; echo "scheduler: $(scheduler)   run folder: $RUN_DIR"
     ;;
 submit|local)
