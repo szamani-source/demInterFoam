@@ -48,4 +48,4 @@ EXTRA_JOB_LINES="${EXTRA_JOB_LINES:-}"  # extra "#SBATCH ..." or "#PBS ..." line
 
 # ---- extraction ------------------------------------------------------------
 # Fields saved at every write time by extract.sh (all fields are saved at the last time).
-EXTRACT_FIELDS="${EXTRACT_FIELDS:-alpha.water T cS U p_rgh crust}"
+EXTRACT_FIELDS="${EXTRACT_FIELDS:-alpha.water T cS sCrust Yv mDot U p_rgh}"

@@ -9,18 +9,28 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$1"; ONLY="${2:-}"
 [ -n "$OUT" ] || { echo "usage: $0 <out-dir> [smoke]"; exit 1; }
 command -v blockMesh >/dev/null || { echo "source an OpenFOAM v2606 environment first"; exit 1; }
-mkdir -p "$OUT"
+mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 NV="$REPO/cases/nesicVodnik/mknv.py"
 EVAP="$REPO/tools/evap"
 
+common_settings() {  # in a case dir: scotch decomposition (core count set at run time), modifiable controlDict
+    printf 'FoamFile { version 2.0; format ascii; class dictionary; object decomposeParDict; }\nnumberOfSubdomains 4;\nmethod scotch;\n' \
+        > system/decomposeParDict
+    foamDictionary -entry runTimeModifiable -set true system/controlDict > /dev/null 2>&1
+    # fields written gzip-compressed (smaller on disk and to transfer)
+    foamDictionary -entry writeCompression -set on system/controlDict > /dev/null 2>&1
+    rm -f Allrun Allpre
+}
+
+# ---------------------------------------------------------------------------------------------
 # Nesic-Vodnik drop: mknv.py, then the case's own pre-processing (mesh, exact drop volume
 # fractions, energy-consistent initial temperature), then the cell centres/volumes in post/.
 make_nv() {  # make_nv <name> <mknv args...>
     local name="$1"; shift
     local d="$OUT/$name"
     echo "== $name: mknv.py $*"
-    rm -rf "$d"
-    python3 "$NV" "$d" "$@" > "$OUT/$name.mknv.log"
+    rm -rf "${d:?}"
+    python3 "$NV" "$d" "$@" > "$OUT/$name.mk.log"
     ( cd "$d"
       ./Allpre
       postProcess -func writeCellCentres -time 0 > log.C 2>&1
@@ -28,12 +38,23 @@ make_nv() {  # make_nv <name> <mknv args...>
       python3 "$EVAP/ellipsoidAlpha.py" . 0
       python3 "$EVAP/initT.py" .
       mkdir -p post && mv 0/C 0/Cx 0/Cy 0/Cz 0/V post/ 2>/dev/null || true
-      rm -f Allrun Allpre
-      printf 'FoamFile { version 2.0; format ascii; class dictionary; object decomposeParDict; }\nnumberOfSubdomains 4;\nmethod scotch;\n' \
-          > system/decomposeParDict
-      foamDictionary -entry runTimeModifiable -set true system/controlDict > /dev/null
-      echo "$(grep -c . post/V 2>/dev/null) lines in post/V; cells: $(foamDictionary -entry nCells -value constant/polyMesh/owner 2>/dev/null || head -20 constant/polyMesh/owner | grep -o 'nCells:[0-9]*')"
+      common_settings
+      # fields every 2 s real time; temperature/solids probes (drop centre and radial points) every 10 steps
+      foamDictionary -entry writeInterval -set "$(python3 -c "import json;print(2.0/json.load(open('params.json'))['F'])")" \
+          system/controlDict > /dev/null 2>&1
+      python3 - <<'PY' >> system/controlDict
+import json
+P = json.load(open("params.json")); R = P["R"]; h = R/P["cpr"]
+cc = lambda x: (int(x//h) + 0.5)*h          # nearest cell centre of the uniform core (not on a face)
+e = cc(0.0)
+pts = [(e, e, e)] + [(e, cc(f*R), e) for f in (0.25, 0.5, 0.75, 0.9, 0.97)] + [(cc(-0.5*R), e, e), (cc(0.5*R), e, e)]
+print("functions\n{\n    dropProbes\n    {\n        type probes; libs (sampling); writeControl timeStep; writeInterval 10;")
+print("        fields (T cS sCrust alpha.water Yv);")
+print("        probeLocations (" + " ".join("(%.6g %.6g %.6g)" % p for p in pts) + ");\n    }\n}")
+PY
+      echo "   cells: $(head -20 constant/polyMesh/owner | grep -o 'nCells:[0-9]*')"
     )
+    rm -f "$OUT/$name.mk.log"
 }
 
 # gel-point lock as in the v0.6.5 runs: close-packing cMax 0.64 to 30 s (real), then cMax 0.42
@@ -41,28 +62,80 @@ make_nv() {  # make_nv <name> <mknv args...>
 CRUST="knudsen=1 crustEvap=1 radiation=1"
 stage_gel() { echo "0.30 constant/suspensionProperties cMax 0.42" > "$OUT/$1/.stages"; }   # 30 s real / F 100
 
+# ---------------------------------------------------------------------------------------------
+# M3 test-2 drying drop: 50 um water drop, 58 x 3 um silica (phi0 0.1) in the octant, 150 C still air,
+# explicit DEM, crust module and all M2 particle physics on, REAL surface tension (0.072).
+# F = drying acceleration (liquid density / F, viscosity kept). The wet-bulb base case is regenerated
+# from the saved test-2 base parameters (cluster/test2_base_params.json) at the requested resolution.
+make_t2_base() {  # make_t2_base <cpr>
+    local b="$OUT/.t2base_cpr$1"
+    [ -d "$b" ] && return 0
+    local pj; pj=$(python3 -c "import json,sys; P=json.load(open(sys.argv[1])); P['cpr']=int(sys.argv[2]); print(json.dumps(P))" \
+                   "$REPO/cluster/test2_base_params.json" "$1")
+    python3 "$EVAP/mkcase.py" "$b.comp" --geom drop3D --json "$pj" > /dev/null
+    python3 "$EVAP/to_incompressible.py" "$b.comp" "$b" > /dev/null
+    rm -rf "${b:?}.comp"
+}
+make_t2() {  # make_t2 <name> <cpr> <F> [endTime]
+    local name="$1" cpr="$2" F="$3" end="${4:-}"
+    [ -n "$end" ] || end=$(python3 -c "print(0.25/$F)")       # real drying ~0.2 s through the shell stage
+    local d="$OUT/$name"
+    make_t2_base "$cpr"
+    echo "== $name: test 2, $cpr cells/R, F $F, sigma 0.072, end $end s"
+    rm -rf "${d:?}"
+    python3 "$REPO/cases/dryingDrop/mkcase.py" "$OUT/.t2base_cpr$cpr" "$d" dem 0.1 "$F" 1 \
+        endTime="$end" sigma=0.072 crust=1 m2=1 > "$OUT/$name.mk.log"
+    ( cd "$d"
+      # mirror images of the parcels across the octant's symmetry planes in the contact search (M3 plan)
+      sed -i 's/collisionResolutionSteps 20;/collisionResolutionSteps 20;\n        symmetryImages           true;/' \
+          constant/kinematicCloudProperties
+      grep -q symmetryImages constant/kinematicCloudProperties || { echo "symmetryImages not set"; exit 1; }
+      ./Allpre
+      python3 "$EVAP/initT.py" .
+      common_settings
+      foamDictionary -entry deltaT -set 1e-8 system/controlDict > /dev/null 2>&1
+      foamDictionary -entry writeInterval -set "$(python3 -c "print($end/50)")" system/controlDict > /dev/null 2>&1
+      echo "   $(head -20 constant/polyMesh/owner | grep -o 'nCells:[0-9]*'), $(grep -c '^(' constant/kinematicCloudPositions) particles"
+    )
+    rm -f "$OUT/$name.mk.log"
+}
+
+# ---------------------------------------------------------------------------------------------
 make_smoke() {
     make_nv smokeTest case=101 F=100 cpr=4 nProcs=2 endReal=0.03 $CRUST
     ( cd "$OUT/smokeTest"
-      foamDictionary -entry writeInterval -set 1e-4 system/controlDict > /dev/null
-      foamDictionary -entry endTime -set 3e-4 system/controlDict > /dev/null
-      echo "1e-4 constant/suspensionProperties cMax 0.42" > .stages )
+      foamDictionary -entry writeInterval -set 5e-4 system/controlDict > /dev/null 2>&1
+      foamDictionary -entry endTime -set 1.5e-3 system/controlDict > /dev/null 2>&1
+      echo "5e-4 constant/suspensionProperties cMax 0.42" > .stages )
+    make_t2 smokeTestDEM 5 50 2e-5
 }
 make_smoke
-[ "$ONLY" = smoke ] && exit 0
+if [ "$ONLY" = smoke ]; then rm -rf "${OUT:?}"/.t2base_cpr*; exit 0; fi
 
 make_nv nv101_cpr12 case=101 F=100 cpr=12 nProcs=16 endReal=135 $CRUST; stage_gel nv101_cpr12
 make_nv nv178_cpr12 case=178 F=100 cpr=12 nProcs=16 endReal=60  $CRUST; stage_gel nv178_cpr12
 make_nv nv101_cpr16 case=101 F=100 cpr=16 nProcs=32 endReal=135 $CRUST; stage_gel nv101_cpr16
 make_nv nv178_cpr16 case=178 F=100 cpr=16 nProcs=32 endReal=60  $CRUST; stage_gel nv178_cpr16
+for F in 1 5 20 50; do
+    make_t2 t2_cpr5_F$F 5 $F
+    make_t2 t2_cpr10_F$F 10 $F
+done
+rm -rf "${OUT:?}"/.t2base_cpr*
 
 cat > "$OUT/list.txt" <<'EOF'
 # name          cores  solver        CPU-hours  description
-# Cores can be changed freely (NPROCS=... ./run_cases.sh submit, or edit this column).
-nv101_cpr12      16    demInterFoam      90     Nesic-Vodnik silica drop, 101 C air, 12 cells/radius, 0-135 s real
-nv178_cpr12      16    demInterFoam      45     Nesic-Vodnik silica drop, 178 C air, 12 cells/radius, 0-60 s real
-nv101_cpr16      32    demInterFoam     360     Nesic-Vodnik silica drop, 101 C air, 16 cells/radius, 0-135 s real
-nv178_cpr16      32    demInterFoam     180     Nesic-Vodnik silica drop, 178 C air, 16 cells/radius, 0-60 s real
+# Cores can be changed freely (NPROCS=... ./run_cases.sh submit <case>, or edit this column).
+nv101_cpr12      16    demInterFoam     150     Nesic-Vodnik silica drop, 101 C air, 12 cells/radius, 0-135 s real
+nv178_cpr12      16    demInterFoam      70     Nesic-Vodnik silica drop, 178 C air, 12 cells/radius, 0-60 s real
+nv101_cpr16      32    demInterFoam     550     Nesic-Vodnik silica drop, 101 C air, 16 cells/radius, 0-135 s real
+nv178_cpr16      32    demInterFoam     250     Nesic-Vodnik silica drop, 178 C air, 16 cells/radius, 0-60 s real
+t2_cpr5_F1        8    demInterFoam     100     M3 test-2 drying drop (3 um silica, DEM), real sigma, 5 cells/R, no speed-up (F 1)
+t2_cpr5_F5        8    demInterFoam      45     same, F 5 (liquid density / 5)
+t2_cpr5_F20       8    demInterFoam      20     same, F 20
+t2_cpr5_F50       8    demInterFoam      15     same, F 50
+t2_cpr10_F1      16    demInterFoam     600     M3 test-2 drying drop, real sigma, 10 cells/R, F 1
+t2_cpr10_F5      16    demInterFoam     250     same, F 5
+t2_cpr10_F20     16    demInterFoam     100     same, F 20
+t2_cpr10_F50     16    demInterFoam      75     same, F 50
 EOF
-rm -f "$OUT"/*.mknv.log
 echo "cases ready in $OUT"

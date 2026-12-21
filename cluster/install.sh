@@ -85,11 +85,11 @@ build_flex() {
 unpack_of() {
     if [ ! -f "$PREFIX/OpenFOAM-v2606/etc/bashrc" ]; then
         say "unpacking OpenFOAM v2606 source"
-        tar xzf "$PKG_DIR/sources/OpenFOAM-v2606.tgz" -C "$PREFIX"
+        tar xf "$PKG_DIR/sources/OpenFOAM-v2606.tar" -C "$PREFIX"
     fi
     if [ ! -d "$PREFIX/ThirdParty-v2606" ]; then
         say "unpacking ThirdParty (scotch, Open MPI sources)"
-        tar xzf "$PKG_DIR/sources/ThirdParty-v2606-slim.tgz" -C "$PREFIX"
+        tar xf "$PKG_DIR/sources/ThirdParty-v2606-slim.tar" -C "$PREFIX"
     fi
     # MPI choice -> etc/prefs.sh (read by OpenFOAM's etc/bashrc)
     . "$PKG_DIR/config.local.sh"
@@ -126,6 +126,7 @@ of_env() {
 }
 
 build_thirdparty() {
+    [ -f "$PREFIX/.done_thirdparty" ] && return 0
     of_env
     cd "$WM_THIRD_PARTY_DIR"
     if [ "$WM_MPLIB" = OPENMPI ]; then
@@ -136,11 +137,13 @@ build_thirdparty() {
     say "building scotch / ptscotch"
     ./makeSCOTCH > "$PREFIX/log.scotch" 2>&1 || die "scotch build failed, see $PREFIX/log.scotch"
     of_env
+    touch "$PREFIX/.done_thirdparty"
 }
 
 build_openfoam() {
     of_env
     cd "$WM_PROJECT_DIR"
+    if [ -f "$PREFIX/.done_openfoam" ]; then say "OpenFOAM already built (delete $PREFIX/.done_openfoam to rebuild)"; return 0; fi
     say "OpenFOAM: wmake tools"
     ./wmake/src/Allmake > "$PREFIX/log.wmake" 2>&1 || die "wmake tools failed, see $PREFIX/log.wmake"
     if [ "$OF_BUILD" = full ]; then
@@ -156,7 +159,8 @@ build_openfoam() {
                  preProcessing/setExprFields preProcessing/mapFields mesh/manipulation/topoSet \
                  mesh/manipulation/checkMesh mesh/manipulation/createPatch miscellaneous/foamDictionary \
                  miscellaneous/foamListTimes miscellaneous/foamFormatConvert postProcessing/postProcess; do
-            wmake -s "$A/$U" >> "$PREFIX/log.openfoam" 2>&1 || true
+            if [ -x "$A/$U/Allwmake" ]; then "$A/$U/Allwmake" -s >> "$PREFIX/log.openfoam" 2>&1 || true
+            else wmake -s "$A/$U" >> "$PREFIX/log.openfoam" 2>&1 || true; fi
         done
         local C=applications/solvers/multiphase/compressibleInterFoam
         for L in twoPhaseMixtureThermo surfaceTensionModels VoFphaseCompressibleTurbulenceModels; do
@@ -171,9 +175,10 @@ build_openfoam() {
     for l in libfiniteVolume libinterfaceProperties libgeometricVoF liblagrangianIntermediate libsurfaceFilmModels \
              libscotchDecomp libptscotchDecomp libtwoPhaseMixtureThermo libVoFphaseCompressibleTurbulenceModels \
              libincompressibleInterPhaseTransportModels libVoFphaseTurbulentTransportModels; do
-        ls "$FOAM_LIBBIN/$l.so" "$FOAM_LIBBIN"/*/"$l.so" >/dev/null 2>&1 || miss="$miss $l"
+        [ -f "$FOAM_LIBBIN/$l.so" ] || [ -f "$FOAM_LIBBIN/${FOAM_MPI:-x}/$l.so" ] || miss="$miss $l"
     done
     [ -z "$miss" ] || die "OpenFOAM build incomplete, missing:$miss. See the errors near the end of $PREFIX/log.openfoam"
+    touch "$PREFIX/.done_openfoam"
     say "OpenFOAM build complete"
 }
 
@@ -200,13 +205,16 @@ build_solver() {
 # ---------------------------------------------------------------- 5. smoke test
 smoke_test() {
     . "$PKG_DIR/scripts/env.sh"
-    say "smoke test: short 2-core run of a coarse drying drop (evaporation, suspension, crust)"
-    local T="$PREFIX/smokeTest"; rm -rf "$T"; cp -r "$PKG_DIR/cases/smokeTest" "$T"
-    echo 2 > "$T/.ncores"; echo demInterFoam > "$T/.solver"
-    "$PKG_DIR/scripts/runcase.sh" "$T" > "$T/run.out" 2>&1 || { tail -30 "$T/run.out"; die "smoke test failed, see $T/run.out and $T/log.demInterFoam.*"; }
-    [ -f "$T/DONE" ] || die "smoke test did not reach its end time, see $T/run.out"
-    local n; n=$(cat "$T"/log.demInterFoam.* | grep -c "^Time = " || true)
-    say "smoke test passed ($n time steps on 2 cores, MPI: $WM_MPLIB)"
+    local c T n
+    for c in smokeTest smokeTestDEM; do
+        say "smoke test $c: short 2-core run"
+        T="$PREFIX/$c"; rm -rf "${T:?}"; cp -r "$PKG_DIR/cases/$c" "$T"
+        echo 2 > "$T/.ncores"; echo demInterFoam > "$T/.solver"
+        "$PKG_DIR/scripts/runcase.sh" "$T" > "$T/run.out" 2>&1 || { tail -30 "$T/run.out"; die "smoke test failed, see $T/run.out and $T/log.demInterFoam.*"; }
+        [ -f "$T/DONE" ] || die "smoke test did not reach its end time, see $T/run.out"
+        n=$(cat "$T"/log.demInterFoam.* | grep -c "^Time = " || true)
+        say "smoke test $c passed ($n time steps on 2 cores, MPI: $WM_MPLIB)"
+    done
 }
 
 case "$STEP" in

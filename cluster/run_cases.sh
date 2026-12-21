@@ -5,12 +5,12 @@
 #   ./run_cases.sh submit [case ...]    submit jobs (all cases in cases/list.txt, or the ones named)
 #   ./run_cases.sh local  [case ...]    run here, one after another (no scheduler)
 #   ./run_cases.sh status               progress of every case in the run folder
+#   ./run_cases.sh stop   [case ...]    make running cases write their state and stop (continue later)
 #
 # Cases are copied to $RUN_DIR/<case> the first time. Running "submit" again is safe: finished
 # cases are skipped, and unfinished ones continue from their last saved time.
 # Slurm jobs stop cleanly 10 min before the wall-time limit (the solver writes its state) and
 # resubmit themselves, up to MAX_RESUBMIT times.
-set -eo pipefail
 PKG_DIR="$(cd "$(dirname "$0")" && pwd)"; export PKG_DIR
 . "$PKG_DIR/config.sh"
 MAX_RESUBMIT="${MAX_RESUBMIT:-10}"
@@ -35,7 +35,7 @@ latest_time() {  # latest saved time of a case (decomposed or not)
     t=$( (ls -1 "$d"/processor0 2>/dev/null; ls -1 "$d" 2>/dev/null) | grep -E '^[0-9.eE+-]+$' | sort -g | tail -1)
     echo "${t:-0}"
 }
-end_time() { sed -n 's/^\s*endTime\s\+\([^;]*\);.*/\1/p' "$1/system/controlDict" | head -1; }
+end_time() { [ -f "$1/.endTime" ] && { cat "$1/.endTime"; return; }; sed -n 's/^\s*endTime\s\+\([^;]*\);.*/\1/p' "$1/system/controlDict" | head -1; }
 
 prepare() {  # copy case to the run folder, set the core count
     local c="$1" n d
@@ -92,7 +92,7 @@ submit|local)
     [ $# -gt 0 ] && sel="$*" || sel=$(cases_in_list)
     s=$(scheduler); [ "$cmd" = local ] && s=none
     for c in $sel; do
-        d=$(prepare "$c")
+        d=$(prepare "$c") || exit 1
         if [ -f "$d/DONE" ]; then echo "$c: finished already, skipped"; continue; fi
         if [ -f "$d/.jobid" ] && [ "$s" != none ]; then
             j=$(cat "$d/.jobid")
@@ -107,8 +107,12 @@ submit|local)
             slurm) j=$(sbatch --parsable "$d/job.sh") && echo "$j" > "$d/.jobid" && echo "$c: submitted Slurm job $j ($(cat "$d/.ncores") cores)";;
             pbs)   j=$(qsub "$d/job.sh") && echo "$j" > "$d/.jobid" && echo "$c: submitted PBS job $j ($(cat "$d/.ncores") cores)";;
             none)  echo "$c: running here on $(cat "$d/.ncores") cores (log: $d/run.out)"
-                   SCHEDULER_KIND=none "$PKG_DIR/scripts/runcase.sh" "$d" > "$d/run.out" 2>&1 \
-                       && echo "$c: finished" || echo "$c: stopped before the end, see $d/run.out";;
+                   rc=0; SCHEDULER_KIND=none "$PKG_DIR/scripts/runcase.sh" "$d" > "$d/run.out" 2>&1 || rc=$?
+                   case $rc in
+                       0) echo "$c: finished";;
+                       3) echo "$c: stopped on request at time $(latest_time "$d"); run again to continue";;
+                       *) echo "$c: stopped before the end (error), see $d/run.out";;
+                   esac;;
         esac
     done
     ;;
@@ -125,5 +129,19 @@ status)
         printf '%-22s %-10s %12s %12s %6s%%  %s\n' "$c" "$st" "$t" "$e" "$p" "$tl"
     done
     ;;
-*) die "unknown command '$cmd' (list | submit | local | status)";;
+stop)
+    [ $# -gt 0 ] && sel="$*" || sel=$(cd "$RUN_DIR" && ls -d */ 2>/dev/null | tr -d /)
+    for c in $sel; do
+        d="$RUN_DIR/$c"; [ -f "$d/.running" ] || continue
+        j=$(cat "$d/.jobid" 2>/dev/null)
+        if [ -n "$j" ] && [ "$(scheduler)" = slurm ] && squeue -h -j "$j" 2>/dev/null | grep -q .; then
+            echo 99 > "$d/.resubmits"; scancel -b -s USR1 "$j" && echo "$c: asked Slurm job $j to write and stop"
+        elif kill -0 "$(cat "$d/.running")" 2>/dev/null; then
+            kill -USR1 "$(cat "$d/.running")" && echo "$c: asked the run to write and stop"
+        else
+            echo "$c: cannot reach the run from here (on PBS use: qsig -s USR1 <job>)"
+        fi
+    done
+    ;;
+*) die "unknown command '$cmd' (list | submit | local | status | stop)";;
 esac
