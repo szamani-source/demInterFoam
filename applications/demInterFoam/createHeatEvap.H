@@ -165,3 +165,38 @@ if (radiation.active() && !solveEnergy)
     FatalErrorInFunction
         << "radiation needs solveEnergy true" << exit(FatalError);
 }
+
+// Bulk boiling of superheated liquid (optional boiling subdictionary of
+// evaporationProperties; libdemModules bulkBoiling)
+autoPtr<bulkBoiling> boilingPtr;
+if (evapActive)
+{
+    boilingPtr.reset
+    (
+        new bulkBoiling
+        (
+            mesh, heatEvapProperties, phaseChangePtr().evap,
+            phaseChangePtr().pAmbient
+        )
+    );
+    if (!boilingPtr().active())
+    {
+        boilingPtr.clear();
+    }
+    else if (!solveEnergy || coupling.unresolvedEnabled())
+    {
+        FatalErrorInFunction
+            << "boiling needs solveEnergy true and no point (unresolved)"
+            << " particles" << exit(FatalError);
+    }
+}
+else if
+(
+    heatEvapProperties.found("boiling")
+ && heatEvapProperties.subDict("boiling").getOrDefault<bool>("active", true)
+)
+{
+    FatalErrorInFunction
+        << "boiling needs the evaporation module (evaporation true)"
+        << exit(FatalError);
+}

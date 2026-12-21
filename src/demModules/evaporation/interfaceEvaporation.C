@@ -454,6 +454,25 @@ void Foam::interfaceEvaporation::correct
         YsPsiG.field() = 0;
         TsPsiG.field() = 0;
     }
+    if (ventMass > 0)
+    {
+        // Boiled vapour leaves the drop where the evaporated vapour does
+        const scalar sTot = gSum(psiG.primitiveField()*V);
+        if (evapActive && sTot > VSMALL)
+        {
+            const scalarField pv(ventMass/sTot*psiG.primitiveField());
+            psiG.primitiveFieldRef() += pv;
+            YsPsiG.field() += pv;
+            TsPsiG.field() += ventT*pv;
+        }
+        else
+        {
+            WarningInFunction
+                << "no gas-side evaporation source: boiled vapour "
+                << ventMass << " kg/s not added to the gas" << endl;
+        }
+    }
+
     psiG.correctBoundaryConditions();
     psiL.correctBoundaryConditions();
 

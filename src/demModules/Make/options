@@ -9,6 +9,7 @@ EXE_INC = \
     -Iinterface/surfaceTension \
     -Iframe \
     -Ievaporation \
+    -Iheat/boiling \
     -Isuspension \
     -Isolute \
     -Icrust \
