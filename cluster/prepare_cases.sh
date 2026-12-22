@@ -121,27 +121,30 @@ make_smoke() {
       echo "5e-4 constant/suspensionProperties cMax 0.42" > .stages )
     make_t2 smokeTestDEM 5 50 dem 2e-5
 }
-if [ "$ONLY" = v072 ]; then
-    # update kit v0.7.2: the Nesic-Vodnik drops with capillary suction through the crust, bulk
-    # boiling and the water limit (on top of the v0.6.5 crust physics), same meshes and staging as the v1 batch
+# Nesic-Vodnik drops with capillary suction through the crust, bulk boiling and the water limit
+# (solver v0.7.2, on top of the v0.6.5 crust physics), same meshes and staging as nv*_cpr*
+SB_LIST='nv101sb_cpr12    16    demInterFoam     200     Nesic-Vodnik 101 C, 12 cells/R, crust physics + capillary suction + boiling + water limit, 0-180 s real
+nv178sb_cpr12    16    demInterFoam     105     Nesic-Vodnik 178 C, 12 cells/R, crust physics + capillary suction + boiling + water limit, 0-90 s real
+nv101sb_cpr16    32    demInterFoam     730     Nesic-Vodnik 101 C, 16 cells/R, crust physics + capillary suction + boiling + water limit, 0-180 s real
+nv178sb_cpr16    32    demInterFoam     375     Nesic-Vodnik 178 C, 16 cells/R, crust physics + capillary suction + boiling + water limit, 0-90 s real'
+make_sb() {
     SB="$CRUST suction=1 boiling=1 waterLimit=1"
     make_nv nv101sb_cpr12 case=101 F=100 cpr=12 nProcs=16 endReal=180 $SB; stage_gel nv101sb_cpr12
     make_nv nv178sb_cpr12 case=178 F=100 cpr=12 nProcs=16 endReal=90  $SB; stage_gel nv178sb_cpr12
     make_nv nv101sb_cpr16 case=101 F=100 cpr=16 nProcs=32 endReal=180 $SB; stage_gel nv101sb_cpr16
     make_nv nv178sb_cpr16 case=178 F=100 cpr=16 nProcs=32 endReal=90  $SB; stage_gel nv178sb_cpr16
-    cat > "$OUT/list_v0.7.2.txt" <<'EOF2'
-# update kit v0.7.2 (capillary suction + bulk boiling + water limit), solver: ./install.sh solver
-nv101sb_cpr12    16    demInterFoam     200     Nesic-Vodnik 101 C, 12 cells/R, crust physics + capillary suction + boiling + water limit, 0-180 s real
-nv178sb_cpr12    16    demInterFoam     105     Nesic-Vodnik 178 C, 12 cells/R, crust physics + capillary suction + boiling + water limit, 0-90 s real
-nv101sb_cpr16    32    demInterFoam     730     Nesic-Vodnik 101 C, 16 cells/R, crust physics + capillary suction + boiling + water limit, 0-180 s real
-nv178sb_cpr16    32    demInterFoam     375     Nesic-Vodnik 178 C, 16 cells/R, crust physics + capillary suction + boiling + water limit, 0-90 s real
-EOF2
+}
+if [ "$ONLY" = v072 ]; then
+    make_sb
+    { echo "# update kit v0.7.2 (capillary suction + bulk boiling + water limit), solver: ./install.sh solver"
+      echo "$SB_LIST"; } > "$OUT/list_v0.7.2.txt"
     exit 0
 fi
 
 make_smoke
 if [ "$ONLY" = smoke ]; then rm -rf "${OUT:?}"/.t2base_cpr*; exit 0; fi
 
+make_sb
 make_nv nv101_cpr12 case=101 F=100 cpr=12 nProcs=16 endReal=135 $CRUST; stage_gel nv101_cpr12
 make_nv nv178_cpr12 case=178 F=100 cpr=12 nProcs=16 endReal=60  $CRUST; stage_gel nv178_cpr12
 make_nv nv101_cpr16 case=101 F=100 cpr=16 nProcs=32 endReal=135 $CRUST; stage_gel nv101_cpr16
@@ -160,9 +163,13 @@ for m in cg2 mppic2 cont; do
 done
 rm -rf "${OUT:?}"/.t2base_cpr*
 
-cat > "$OUT/list.txt" <<'EOF'
+{ cat <<'EOF'
 # name          cores  solver        CPU-hours  description
 # Cores can be changed freely (NPROCS=... ./run_cases.sh submit <case>, or edit this column).
+# Run in this order: the four nv*sb cases first (newest physics, solver v0.7.2), then the rest.
+EOF
+echo "$SB_LIST"
+cat <<'EOF'
 nv101_cpr12      16    demInterFoam     150     Nesic-Vodnik silica drop, 101 C air, 12 cells/radius, 0-135 s real
 nv178_cpr12      16    demInterFoam      70     Nesic-Vodnik silica drop, 178 C air, 12 cells/radius, 0-60 s real
 nv101_cpr16      32    demInterFoam     550     Nesic-Vodnik silica drop, 101 C air, 16 cells/radius, 0-135 s real
@@ -185,4 +192,5 @@ t2m_cpr5_F1_cg2       8    demInterFoam  100     same methods at 5 cells/R, F 1 
 t2m_cpr5_F1_mppic2    8    demInterFoam  100     "
 t2m_cpr5_F1_cont      8    demInterFoam  100     "
 EOF
+} > "$OUT/list.txt"
 echo "cases ready in $OUT"

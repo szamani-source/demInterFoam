@@ -4,7 +4,7 @@
 #   ./install.sh            build everything (resumes where it stopped if run again)
 #   ./install.sh check      only check the prerequisites
 #   ./install.sh test       only run the short smoke test of an existing build
-#   ./install.sh solver     rebuild only the solver (after unpacking an update kit), then the smoke test
+#   ./install.sh solver     rebuild only the solver (OpenFOAM already built), then the smoke test
 #
 # Settings: config.sh (or on the command line, e.g. BUILD_JOBS=32 MPI=openmpi ./install.sh).
 # Log: install.log in the package folder. On a cluster, run it on a login node or in an

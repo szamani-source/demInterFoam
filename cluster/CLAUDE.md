@@ -14,7 +14,7 @@ Read `README.md` once for the overview. Then follow this order.
 - Scheduler: `command -v sbatch` (Slurm) or `qsub` (PBS). Slurm: `sinfo -s` for partitions, `sacctmgr show assoc user=$USER format=account,partition` for accounts.
 - Cores per node: `sinfo -o "%P %c %m %l"` (Slurm) or ask.
 - Space: `df -h $HOME` and the scratch file system (`echo $SCRATCH`, `/scratch/$USER`, ...). The build needs ~5 GB, the runs
-  a few GB each (21 cases: plan ~100 GB). Put `RUN_DIR` on scratch if home is small.
+  a few GB each (25 cases: plan ~120 GB). Put `RUN_DIR` on scratch if home is small.
 - Check the transfer: `cd ..; sha256sum -c demInterFoam-cluster.tar.xz.sha256` if the checksum file came along.
 
 ## 2. Configure
@@ -51,9 +51,13 @@ Troubleshooting the build:
 
 ```
 ./run_cases.sh list
-./run_cases.sh submit            # all 21 cases, one job each; or name cases to run a subset
+./run_cases.sh submit            # all 25 cases, one job each, in list order; or name cases to run a subset
 ./run_cases.sh status            # latest saved time vs end time, per case
 ```
+
+Priority: the four `nv*sb` cases (first in `cases/list.txt`) matter most. If the queue limits how many jobs can run
+at once, submit those four first (`./run_cases.sh submit nv101sb_cpr12 nv178sb_cpr12 nv101sb_cpr16 nv178sb_cpr16`),
+then the rest. If only part of the batch can be done, an `extract.sh` of the finished `nv*sb` cases is already useful.
 - Jobs are restartable. On Slurm each job writes its state 10 min before the wall-time limit and resubmits itself
   (up to 10 times; `MAX_RESUBMIT`). After anything else (node failure, PBS limit): run `./run_cases.sh submit` again; finished
   cases are skipped, others continue from their last saved time.
@@ -76,13 +80,13 @@ Troubleshooting runs:
 
 ```
 ./extract.sh quick       # a few MB: logs tables + probes + settings (progress / debugging)
-./extract.sh             # final: results_<date>_results.tar.gz (a few hundred MB for all 21 cases)
+./extract.sh             # final: results_<date>_results.tar.gz (a few hundred MB for all 25 cases)
 ```
 Give the person the path of the newest `results_*_results.tar.gz` (and the `quick` one if a case failed). That one
 file is all that must be carried back. Do not delete `runs/` until the owner confirms the results arrived.
 
 ## Expected cost (estimates)
 
-About 4,600 CPU-hours in total; the largest single cases (`t2_cpr10_F1`, `t2m_cpr10_F1_*`) ~600 CPU-h each, `nv101_cpr16` ~550 CPU-h.
+About 6,000 CPU-hours in total; the largest single cases `nv101sb_cpr16` ~730 CPU-h, `t2_cpr10_F1` and `t2m_cpr10_F1_*` ~600 CPU-h each.
 Serial (1-core) runs also work (`NPROCS=1`).
 Wall time with the default cores: ~1-2 days if all jobs run concurrently.
