@@ -19,7 +19,14 @@ endT=$(foamDictionary -entry endTime -value system/controlDict)
 
 # ---- decomposition (first run, or a different core count than last time)
 nproc_dirs=$(ls -d processor[0-9]* 2>/dev/null | wc -l)
-if [ "$nproc_dirs" != "$N" ]; then
+if [ "$N" = 1 ]; then
+    # serial run: no decomposition (bring a decomposed case back first)
+    if [ "$nproc_dirs" -gt 0 ]; then
+        echo "serial run of a decomposed case: reconstructing the latest time"
+        reconstructPar -latestTime > log.reconstructPar.redecompose 2>&1 || { echo "reconstructPar failed"; touch FAILED; exit 1; }
+        rm -rf processor[0-9]*
+    fi
+elif [ "$nproc_dirs" != "$N" ]; then
     if [ "$nproc_dirs" -gt 0 ]; then
         echo "core count changed ($nproc_dirs -> $N): reconstructing the latest time and re-decomposing"
         reconstructPar -latestTime > log.reconstructPar.redecompose 2>&1 || { echo "reconstructPar failed"; touch FAILED; exit 1; }
@@ -84,7 +91,9 @@ while true; do
     k=1; while [ -e "log.$SOLVER.$k" ]; do k=$((k+1)); done
     LOGF="log.$SOLVER.$k"
     echo "== $(date '+%F %T') running from time $(latest) to $target (final end $finalEnd), log $LOGF"
-    $MPICMD "$SOLVER" -parallel > "$LOGF" 2>&1 &
+    if [ "$N" = 1 ]; then "$SOLVER" > "$LOGF" 2>&1 &
+    else $MPICMD "$SOLVER" -parallel > "$LOGF" 2>&1 &
+    fi
     PID=$!
     wait "$PID"; rc=$?
     t=$(latest)

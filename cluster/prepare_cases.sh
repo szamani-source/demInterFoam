@@ -76,20 +76,32 @@ make_t2_base() {  # make_t2_base <cpr>
     python3 "$EVAP/to_incompressible.py" "$b.comp" "$b" > /dev/null
     rm -rf "${b:?}.comp"
 }
-make_t2() {  # make_t2 <name> <cpr> <F> [endTime]
-    local name="$1" cpr="$2" F="$3" end="${4:-}"
+make_t2() {  # make_t2 <name> <cpr> <F> [method: dem|cg2|mppic2|cont] [endTime]
+    local name="$1" cpr="$2" F="$3" method="${4:-dem}" end="${5:-}"
     [ -n "$end" ] || end=$(python3 -c "print(0.25/$F)")       # real drying ~0.2 s through the shell stage
-    local d="$OUT/$name"
+    local d="$OUT/$name" pm="$method"
+    [ "$method" = cont ] && pm=dem
     make_t2_base "$cpr"
-    echo "== $name: test 2, $cpr cells/R, F $F, sigma 0.072, end $end s"
-    rm -rf "${d:?}"
-    python3 "$REPO/cases/dryingDrop/mkcase.py" "$OUT/.t2base_cpr$cpr" "$d" dem 0.1 "$F" 1 \
-        endTime="$end" sigma=0.072 crust=1 m2=1 > "$OUT/$name.mk.log"
+    echo "== $name: test 2 ($method), $cpr cells/R, F $F, sigma 0.072, end $end s"
+    rm -rf "${d:?}" "${d:?}.src"
+    # same generator and options for every method (as the earlier four-method comparison); the continuum
+    # case is derived from the DEM case by mkcont.py (solids as the cS field, continuum crust)
+    if [ "$method" = cont ]; then
+        python3 "$REPO/cases/dryingDrop/mkcase.py" "$OUT/.t2base_cpr$cpr" "$d.src" dem 0.1 "$F" 1 \
+            endTime="$end" sigma=0.072 crust=1 m2=1 > "$OUT/$name.mk.log"
+        python3 "$REPO/cases/dryingDrop/mkcont.py" "$d.src" "$d" viscosity=true crust=1 >> "$OUT/$name.mk.log"
+        rm -rf "${d:?}.src"
+    else
+        python3 "$REPO/cases/dryingDrop/mkcase.py" "$OUT/.t2base_cpr$cpr" "$d" "$pm" 0.1 "$F" 1 \
+            endTime="$end" sigma=0.072 crust=1 m2=1 > "$OUT/$name.mk.log"
+    fi
     ( cd "$d"
       # mirror images of the parcels across the octant's symmetry planes in the contact search (M3 plan)
-      sed -i 's/collisionResolutionSteps 20;/collisionResolutionSteps 20;\n        symmetryImages           true;/' \
-          constant/kinematicCloudProperties
-      grep -q symmetryImages constant/kinematicCloudProperties || { echo "symmetryImages not set"; exit 1; }
+      if [ "$method" != cont ]; then
+          sed -i 's/collisionResolutionSteps 20;/collisionResolutionSteps 20;\n        symmetryImages           true;/' \
+              constant/kinematicCloudProperties
+          grep -q symmetryImages constant/kinematicCloudProperties || { echo "symmetryImages not set"; exit 1; }
+      fi
       ./Allpre
       python3 "$EVAP/initT.py" .
       common_settings
@@ -107,29 +119,32 @@ make_smoke() {
       foamDictionary -entry writeInterval -set 5e-4 system/controlDict > /dev/null 2>&1
       foamDictionary -entry endTime -set 1.5e-3 system/controlDict > /dev/null 2>&1
       echo "5e-4 constant/suspensionProperties cMax 0.42" > .stages )
-    make_t2 smokeTestDEM 5 50 2e-5
+    make_t2 smokeTestDEM 5 50 dem 2e-5
 }
-if [ "$ONLY" = v072 ]; then
-    # update kit v0.7.2: the Nesic-Vodnik drops with capillary suction through the crust, bulk
-    # boiling and the water limit (on top of the v0.6.5 crust physics), same meshes and staging as the v1 batch
+# Nesic-Vodnik drops with capillary suction through the crust, bulk boiling and the water limit
+# (solver v0.7.2, on top of the v0.6.5 crust physics), same meshes and staging as nv*_cpr*
+SB_LIST='nv101sb_cpr12    16    demInterFoam     200     Nesic-Vodnik 101 C, 12 cells/R, crust physics + capillary suction + boiling + water limit, 0-180 s real
+nv178sb_cpr12    16    demInterFoam     105     Nesic-Vodnik 178 C, 12 cells/R, crust physics + capillary suction + boiling + water limit, 0-90 s real
+nv101sb_cpr16    32    demInterFoam     730     Nesic-Vodnik 101 C, 16 cells/R, crust physics + capillary suction + boiling + water limit, 0-180 s real
+nv178sb_cpr16    32    demInterFoam     375     Nesic-Vodnik 178 C, 16 cells/R, crust physics + capillary suction + boiling + water limit, 0-90 s real'
+make_sb() {
     SB="$CRUST suction=1 boiling=1 waterLimit=1"
     make_nv nv101sb_cpr12 case=101 F=100 cpr=12 nProcs=16 endReal=180 $SB; stage_gel nv101sb_cpr12
     make_nv nv178sb_cpr12 case=178 F=100 cpr=12 nProcs=16 endReal=90  $SB; stage_gel nv178sb_cpr12
     make_nv nv101sb_cpr16 case=101 F=100 cpr=16 nProcs=32 endReal=180 $SB; stage_gel nv101sb_cpr16
     make_nv nv178sb_cpr16 case=178 F=100 cpr=16 nProcs=32 endReal=90  $SB; stage_gel nv178sb_cpr16
-    cat > "$OUT/list_v0.7.2.txt" <<'EOF2'
-# update kit v0.7.2 (capillary suction + bulk boiling + water limit), solver: ./install.sh solver
-nv101sb_cpr12    16    demInterFoam     200     Nesic-Vodnik 101 C, 12 cells/R, crust physics + capillary suction + boiling + water limit, 0-180 s real
-nv178sb_cpr12    16    demInterFoam     105     Nesic-Vodnik 178 C, 12 cells/R, crust physics + capillary suction + boiling + water limit, 0-90 s real
-nv101sb_cpr16    32    demInterFoam     730     Nesic-Vodnik 101 C, 16 cells/R, crust physics + capillary suction + boiling + water limit, 0-180 s real
-nv178sb_cpr16    32    demInterFoam     375     Nesic-Vodnik 178 C, 16 cells/R, crust physics + capillary suction + boiling + water limit, 0-90 s real
-EOF2
+}
+if [ "$ONLY" = v072 ]; then
+    make_sb
+    { echo "# update kit v0.7.2 (capillary suction + bulk boiling + water limit), solver: ./install.sh solver"
+      echo "$SB_LIST"; } > "$OUT/list_v0.7.2.txt"
     exit 0
 fi
 
 make_smoke
 if [ "$ONLY" = smoke ]; then rm -rf "${OUT:?}"/.t2base_cpr*; exit 0; fi
 
+make_sb
 make_nv nv101_cpr12 case=101 F=100 cpr=12 nProcs=16 endReal=135 $CRUST; stage_gel nv101_cpr12
 make_nv nv178_cpr12 case=178 F=100 cpr=12 nProcs=16 endReal=60  $CRUST; stage_gel nv178_cpr12
 make_nv nv101_cpr16 case=101 F=100 cpr=16 nProcs=32 endReal=135 $CRUST; stage_gel nv101_cpr16
@@ -138,11 +153,23 @@ for F in 1 5 20 50; do
     make_t2 t2_cpr5_F$F 5 $F
     make_t2 t2_cpr10_F$F 10 $F
 done
+# four-method comparison (Paper 3 accuracy vs cost): coarse-grained DEM (2x parcels), MP-PIC (2x parcels,
+# packing stress) and continuum, next to the DEM runs above, at real sigma: 10 cells/R at F 1 and F 20,
+# and 5 cells/R at F 1 for the grid effect
+for m in cg2 mppic2 cont; do
+    make_t2 t2m_cpr10_F1_$m 10 1 $m
+    make_t2 t2m_cpr10_F20_$m 10 20 $m
+    make_t2 t2m_cpr5_F1_$m 5 1 $m
+done
 rm -rf "${OUT:?}"/.t2base_cpr*
 
-cat > "$OUT/list.txt" <<'EOF'
+{ cat <<'EOF'
 # name          cores  solver        CPU-hours  description
 # Cores can be changed freely (NPROCS=... ./run_cases.sh submit <case>, or edit this column).
+# Run in this order: the four nv*sb cases first (newest physics, solver v0.7.2), then the rest.
+EOF
+echo "$SB_LIST"
+cat <<'EOF'
 nv101_cpr12      16    demInterFoam     150     Nesic-Vodnik silica drop, 101 C air, 12 cells/radius, 0-135 s real
 nv178_cpr12      16    demInterFoam      70     Nesic-Vodnik silica drop, 178 C air, 12 cells/radius, 0-60 s real
 nv101_cpr16      32    demInterFoam     550     Nesic-Vodnik silica drop, 101 C air, 16 cells/radius, 0-135 s real
@@ -155,5 +182,15 @@ t2_cpr10_F1      16    demInterFoam     600     M3 test-2 drying drop, real sigm
 t2_cpr10_F5      16    demInterFoam     250     same, F 5
 t2_cpr10_F20     16    demInterFoam     100     same, F 20
 t2_cpr10_F50     16    demInterFoam      75     same, F 50
+t2m_cpr10_F1_cg2     16    demInterFoam  600     4-method comparison: coarse-grained DEM (parcels 2x), 10 cells/R, F 1 (DEM = t2_cpr10_F1)
+t2m_cpr10_F1_mppic2  16    demInterFoam  600     4-method comparison: MP-PIC (parcels 2x, packing stress), 10 cells/R, F 1
+t2m_cpr10_F1_cont    16    demInterFoam  600     4-method comparison: continuum suspension + crust, 10 cells/R, F 1
+t2m_cpr10_F20_cg2    16    demInterFoam  100     same methods at F 20 (DEM = t2_cpr10_F20)
+t2m_cpr10_F20_mppic2 16    demInterFoam  100     "
+t2m_cpr10_F20_cont   16    demInterFoam  100     "
+t2m_cpr5_F1_cg2       8    demInterFoam  100     same methods at 5 cells/R, F 1 (DEM = t2_cpr5_F1)
+t2m_cpr5_F1_mppic2    8    demInterFoam  100     "
+t2m_cpr5_F1_cont      8    demInterFoam  100     "
 EOF
+} > "$OUT/list.txt"
 echo "cases ready in $OUT"
