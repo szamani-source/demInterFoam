@@ -64,6 +64,16 @@ if (isA<rhoReactionThermo>(mixture.thermo2()))
         << endl;
 }
 
+// Bulk boiling of superheated liquid (optional boiling subdictionary;
+// libdemModules bulkBoiling)
+bulkBoiling boiling(mesh, evapProperties, evap, pAmbient);
+if (boiling.active() && (!solveEnergy || !evapActive))
+{
+    FatalErrorInFunction
+        << "boiling needs solveEnergy and evaporation true"
+        << exit(FatalError);
+}
+
 auto updateGasComposition = [&]()
 {
     if (!gasCompPtr) return;

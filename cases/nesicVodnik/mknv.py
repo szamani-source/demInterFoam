@@ -9,6 +9,7 @@ arXiv 2402.13480).
 Usage: mknv.py <out> [case=101|178] [F=100] [cpr=8] [nProcs=4] [endReal=90]
                [cMax=0.64] [DB=SE] [crust=1] [diffusionExponent=1.5]
                [knudsen=0] [crustEvap=0] [radiation=0] [emissivity=0.95]
+               [suction=0] [suctionSolids=carry] [boiling=0] [waterLimit=0]
 
 F    : drying acceleration as in cases/dryingDrop (liquid density / F,
        liquid viscosity kept). Real time = F x simulated time. Kept by the
@@ -21,6 +22,15 @@ knudsen, crustEvap: crust drying physics of the suspension module
        (Knudsen diffusion in the 16 nm pores; meniscus flux limited by the
        crust pore factor). radiation: grey exchange with surroundings at
        the air temperature (heated duct), emissivity as given.
+suction: capillary suction through the crust (v0.7.1): the crust gives back
+       the liquid that evaporates from it, drained from the core (a void
+       opens at the centre), capped by the Darcy flow that the pore
+       capillary pressure can drive (suctionScale = F, sigma as the drop).
+waterLimit: evaporation of a cell stops when its liquid fraction reaches the
+       solids volume it holds (v0.7.2): the drop dries to its solids mass,
+       dry cells keep their solids as a dry porous cake.
+boiling: bulk boiling of liquid above the boiling point (v0.7.1), vapour
+       vented through the gas side.
 DB   : Brownian diffusivity of the solids in the real drop; SE = Stokes-
        Einstein of a 16 nm sphere in water at the wet-bulb temperature.
 Builds on the validated demInterFoam defaults (paraboloid curvature,
@@ -82,12 +92,15 @@ P = dict(R=R0, cpr=cpr, Lu=5*R0, Ld=12*R0, Ls=5*R0, nUp=int(1.3*cpr), nDown=int(
          hold=dict(active="true", mode="force", direction="(1 0 0)", origin="(0 0 0)",
                    tau=2e-3/math.sqrt(F/100.0), g0=g0))
 tmp = out + "_comp"
-for d in (tmp, out):
+for d in (tmp, out, out + "_compressible"):
     if os.path.exists(d):
         shutil.rmtree(d)
 subprocess.check_call([sys.executable, os.path.join(tools, "mkcase.py"), tmp, "--geom", "stream3D",
                        "--json", json.dumps(P)])
 subprocess.check_call([sys.executable, os.path.join(tools, "to_incompressible.py"), tmp, out])
+if opt.get("keepComp", "0") == "1":
+    # keep the compressibleDemInterFoam form too (cross-checks)
+    shutil.copytree(tmp, out + "_compressible")
 shutil.rmtree(tmp)
 if nP > 1:
     open(os.path.join(out, "system/decomposeParDict"), "w").write(
@@ -111,6 +124,8 @@ with open(os.path.join(out, "constant/evaporationProperties"), "a") as fe:
     fe.write("liquidSink sharp;\n")
     if opt.get("crust", "1") == "1":
         fe.write("residualEvaporation true;\n")
+    if opt.get("boiling", "0") == "1":
+        fe.write("boiling { active true; }\n")
     if opt.get("radiation", "0") == "1":
         fe.write("radiation { active true; emissivity %s; Tsurroundings %.6g; }\n"
                  % (opt.get("emissivity", "0.95"), TG))
@@ -123,7 +138,10 @@ open(os.path.join(out, "constant/suspensionProperties"), "w").write(
     + ("crust true;\ncLock 0.95;\ndCrust 16e-9;\ndarcy true;\ndiffusionExponent %s;\n"
        % opt.get("diffusionExponent", "1.5") if crust else "")
     + ("knudsen true;\nmolWeightVapour 18.015;\n" if crust and opt.get("knudsen", "0") == "1" else "")
-    + ("crustLimitedEvaporation true;\n" if crust and opt.get("crustEvap", "0") == "1" else ""))
+    + ("crustLimitedEvaporation true;\n" if crust and opt.get("crustEvap", "0") == "1" else "")
+    + ("capillarySuction true;\nsuctionSigma %g;\nsuctionScale %g;\nsuctionSolids %s;\n"
+       % (sigma, F, opt.get("suctionSolids", "carry")) if crust and opt.get("suction", "0") == "1" else "")
+    + ("waterLimit true;\n" if crust and opt.get("waterLimit", "0") == "1" else ""))
 with open(os.path.join(out, "constant/resolvedCouplingProperties"), "a") as fr:
     fr.write("unresolved false;\ncapillaryDtCoeff 1;\n")
 fs = open(os.path.join(out, "system/fvSchemes")).read()

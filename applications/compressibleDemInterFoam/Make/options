@@ -1,6 +1,7 @@
 EXE_INC = \
     -I../../src/demModules/particles/resolvedCoupling \
     -I../../src/demModules/heat/surfaceRadiation \
+    -I../../src/demModules/heat/boiling \
     -I../../src/demModules/particles/sphereContact \
     -I../../src/demModules/particles/particleHeat \
     -I../../src/demModules/boundaries/periodic \
@@ -11,6 +12,7 @@ EXE_INC = \
     -I../../src/demModules/frame \
     -I../../src/demModules/evaporation \
     -I../../src/demModules/crust \
+    -I../../src/demModules/solute \
     -I. \
     -I$(FOAM_SOLVERS)/multiphase/VoF \
     -I$(FOAM_SOLVERS)/multiphase/compressibleInterFoam/twoPhaseMixtureThermo \

@@ -58,7 +58,7 @@ if (evapActive)
         // Continuum crust: vapour diffusion through its pores
         rhoDf *= pow
         (
-            fvc::interpolate(1 - suspPtr->sCrust()),
+            fvc::interpolate(1 - suspPtr->crustSolids()),
             suspPtr->crustDiffusionExponent()
         );
         if (suspPtr->knudsenActive())

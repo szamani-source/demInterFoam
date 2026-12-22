@@ -1,3 +1,6 @@
+#ifndef demModules_waterProperties_H
+#define demModules_waterProperties_H
+
 // Saturation pressure, latent heat and vapour diffusivity used by the
 // interface mass-transfer model of evapInterFoam.
 
@@ -45,10 +48,11 @@ struct evapCoeffs
         return pSatConst;
     }
 
-    //- Saturated vapour mass fraction at the interface
-    Foam::scalar Ysat(Foam::scalar T, Foam::scalar p) const
+    //- Saturated vapour mass fraction at the interface; aw: water activity
+    //  of the liquid (solute module; 1 = pure liquid)
+    Foam::scalar Ysat(Foam::scalar T, Foam::scalar p, Foam::scalar aw = 1) const
     {
-        const Foam::scalar X = Foam::min(pSat(T)/p, 0.999);
+        const Foam::scalar X = Foam::min(aw*pSat(T)/p, 0.999);
         return X*Wv/(X*Wv + (1 - X)*Wg);
     }
 
@@ -67,3 +71,5 @@ struct evapCoeffs
         return D0*Foam::pow(T/TD0, nD)*(pD0/p);
     }
 };
+
+#endif

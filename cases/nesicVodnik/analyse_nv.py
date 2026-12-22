@@ -38,7 +38,10 @@ def analyse(c):
         tt = float(b.split("\n", 1)[0])
         m = re.search(r"Evaporation: mDot = (\S+) kg/s", b)
         if m:
-            t.append(tt); md.append(float(m.group(1)))
+            # bulk boiling (v0.7.0 option): the boiled mass of the step
+            # leaves the drop too
+            mb = re.search(r"Boiling: mDot = (\S+) kg/s", b)
+            t.append(tt); md.append(float(m.group(1)) + (float(mb.group(1)) if mb else 0.0))
         k = re.search(r"suspension: crust solids (\S+), (\d+) cells locked", b)
         if k:
             lock.append((tt, float(k.group(1))))

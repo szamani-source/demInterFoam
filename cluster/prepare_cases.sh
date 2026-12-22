@@ -2,7 +2,7 @@
 # Make the ready-to-run cases for the cluster package (run in the development container, with
 # python3 + numpy and an OpenFOAM v2606 environment that has the demInterFoam solver).
 # The cluster then needs no Python: each case ships with its mesh and initial fields.
-#   cluster/prepare_cases.sh <out-dir> [smoke]
+#   cluster/prepare_cases.sh <out-dir> [smoke|v072]   (v072: only the cases of the v0.7.2 update kit)
 # Writes <out-dir>/<case>/ for every case below and <out-dir>/list.txt.
 set -eo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -121,6 +121,24 @@ make_smoke() {
       echo "5e-4 constant/suspensionProperties cMax 0.42" > .stages )
     make_t2 smokeTestDEM 5 50 dem 2e-5
 }
+if [ "$ONLY" = v072 ]; then
+    # update kit v0.7.2: the Nesic-Vodnik drops with capillary suction through the crust, bulk
+    # boiling and the water limit (on top of the v0.6.5 crust physics), same meshes and staging as the v1 batch
+    SB="$CRUST suction=1 boiling=1 waterLimit=1"
+    make_nv nv101sb_cpr12 case=101 F=100 cpr=12 nProcs=16 endReal=180 $SB; stage_gel nv101sb_cpr12
+    make_nv nv178sb_cpr12 case=178 F=100 cpr=12 nProcs=16 endReal=90  $SB; stage_gel nv178sb_cpr12
+    make_nv nv101sb_cpr16 case=101 F=100 cpr=16 nProcs=32 endReal=180 $SB; stage_gel nv101sb_cpr16
+    make_nv nv178sb_cpr16 case=178 F=100 cpr=16 nProcs=32 endReal=90  $SB; stage_gel nv178sb_cpr16
+    cat > "$OUT/list_v0.7.2.txt" <<'EOF2'
+# update kit v0.7.2 (capillary suction + bulk boiling + water limit), solver: ./install.sh solver
+nv101sb_cpr12    16    demInterFoam     200     Nesic-Vodnik 101 C, 12 cells/R, crust physics + capillary suction + boiling + water limit, 0-180 s real
+nv178sb_cpr12    16    demInterFoam     105     Nesic-Vodnik 178 C, 12 cells/R, crust physics + capillary suction + boiling + water limit, 0-90 s real
+nv101sb_cpr16    32    demInterFoam     730     Nesic-Vodnik 101 C, 16 cells/R, crust physics + capillary suction + boiling + water limit, 0-180 s real
+nv178sb_cpr16    32    demInterFoam     375     Nesic-Vodnik 178 C, 16 cells/R, crust physics + capillary suction + boiling + water limit, 0-90 s real
+EOF2
+    exit 0
+fi
+
 make_smoke
 if [ "$ONLY" = smoke ]; then rm -rf "${OUT:?}"/.t2base_cpr*; exit 0; fi
 

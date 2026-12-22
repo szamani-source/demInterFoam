@@ -58,12 +58,14 @@ Description
 #include "fvcSmooth.H"
 #include "dynamicRefineFvMesh.H"
 #include "isoAdvection.H"
+#include "soluteModel.H"
 #include "twoPhaseMixtureThermo.H"
 #include "harmonic.H"
 #include "rhoReactionThermo.H"
 #include "basicSpecieMixture.H"
 #include "interfaceEvaporation.H"
 #include "surfaceRadiation.H"
+#include "bulkBoiling.H"
 #include "basicKinematicCollidingCloud.H"
 #include "resolvedCoupling.H"
 #include "dropFrame.H"
@@ -92,6 +94,7 @@ int main(int argc, char *argv[])
     #include "initContinuityErrs.H"
     #include "createDyMControls.H"
     #include "createFields.H"
+    #include "createSolute.H"
     #include "refreshCoupledPatches.H"
     #include "createUf.H"
     #include "CourantNo.H"
@@ -229,6 +232,13 @@ int main(int argc, char *argv[])
             #include "alphaControls.H"
             #include "compressibleAlphaEqnSubCycle.H"
 
+            // Solute module: transport with the liquid flux of the final
+            // alpha advection of the step
+            if (solutePtr && pimple.finalIter())
+            {
+                solutePtr->correct(alpha1, alphaPhi1, &phaseChangeModel);
+            }
+
             turbulence.correctPhasePhi();
 
             if (coupling.unresolvedEnabled())
@@ -261,6 +271,29 @@ int main(int argc, char *argv[])
             {
                 turbulence.correct();
             }
+        }
+
+        // Bulk boiling (optional): superheated liquid boils off in place,
+        // once per step; the vapour is vented through the gas side in the
+        // next step's evaporation source
+        if (boiling.active())
+        {
+            const volScalarField cp1B(mixture.thermo1().Cp());
+            const volScalarField cp2B(mixture.thermo2().Cp());
+            boiling.correct
+            (
+                alpha1, T,
+                scalarField(rho1.primitiveField()*cp1B.primitiveField()),
+                scalarField(rho2.primitiveField()*cp2B.primitiveField()),
+                rho1.primitiveField(), evap
+            );
+            phaseChangeModel.ventMass = boiling.mDot();
+            phaseChangeModel.ventT = boiling.Tboil();
+            coupling.addReferenceLiquidVolume(-boiling.dVliquid());
+            alpha2 = 1.0 - alpha1;
+            mixture.correctThermo();
+            mixture.correct();
+            rho == alpha1*rho1 + alpha2*rho2;
         }
 
         // --- Rigid-body forcing, particle force/torque

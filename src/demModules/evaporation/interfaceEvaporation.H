@@ -54,6 +54,22 @@ public:
     //  factor of its gas-side cell, as the YEqn diffusion is (nullptr:
     //  unchanged)
     const volScalarField* poreFactorPtr = nullptr;
+    //- Vapour vented by bulk boiling (bulkBoiling) in the previous step
+    //  [kg/s], added to the gas-side vapour source with the shape of the
+    //  evaporation source, as pure vapour at ventT (0: unchanged)
+    scalar ventMass = 0;
+    scalar ventT = 373.15;
+    //- Optional water activity of the liquid (solute module): the
+    //  saturation pressure of a liquid cell is multiplied by its activity
+    //  (nullptr: pure liquid, unchanged)
+    const volScalarField* activityPtr = nullptr;
+    //- Optional water factor (suspension waterLimit): 1 while a cell holds
+    //  water, ramping to 0 as its liquid fraction reaches the solids volume
+    //  it holds. A face's coupling coefficient is multiplied by the factor
+    //  of its liquid-side cell, the gas-side cell's share of the sharp sink
+    //  by the factor of the gas-side cell, residual evaporation and the
+    //  Hardt-Wondra liquid sink by the cell's own factor (nullptr: unchanged)
+    const volScalarField* waterFactorPtr = nullptr;
 
     volScalarField mDot;
     volScalarField psiG;

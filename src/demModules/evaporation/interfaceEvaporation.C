@@ -118,7 +118,7 @@ void Foam::interfaceEvaporation::correct
         label cellL, label cellG, scalar magSf, scalar deltaCoeff,
         scalar aL, scalar aG, scalar TL, scalar TG, scalar YG,
         scalar rhoG, scalar kL, scalar kG, scalar pG, scalar& Ys,
-        scalar fPore
+        scalar fPore, scalar aw, scalar wfL, scalar wfG
     ) -> scalar
     {
         scalar theta = 1;
@@ -136,10 +136,10 @@ void Foam::interfaceEvaporation::correct
             Ti = (wL*TL + wG*TG)/(wL + wG);
         }
 
-        Ys = evap.Ysat(Ti, pG);
+        Ys = evap.Ysat(Ti, pG, aw);
         const scalar Tf = 0.5*(Ti + TG);
         const scalar c =
-            fPore*rhoG*evap.D(Tf, pG)*magSf*deltaCoeff/theta;          // kg/s
+            wfL*fPore*rhoG*evap.D(Tf, pG)*magSf*deltaCoeff/theta;      // kg/s
         const scalar md = c*(Ys - YG)/max(1 - Ys, 1e-6);                // kg/s
 
         if (cellG >= 0)
@@ -153,7 +153,7 @@ void Foam::interfaceEvaporation::correct
 
         // Sharp liquid-fraction sink, split between the cells that hold
         // the interface
-        const scalar wLc = min(aL, 1 - aL), wGc = min(aG, 1 - aG);
+        const scalar wLc = min(aL, 1 - aL), wGc = wfG*min(aG, 1 - aG);
         scalar fL = 1;
         if (wLc + wGc > 1e-8) fL = wLc/(wLc + wGc);
 
@@ -191,7 +191,10 @@ void Foam::interfaceEvaporation::correct
             L, G, magSf[facei], dC[facei],
             alpha1[L], alpha1[G], T[L], T[G], Yv[G],
             rho2[G], kappa1[L], kappa2[G], pAmbient, Ys,
-            poreFactorPtr ? (*poreFactorPtr)[G] : 1.0
+            poreFactorPtr ? (*poreFactorPtr)[G] : 1.0,
+            activityPtr ? (*activityPtr)[L] : 1.0,
+            waterFactorPtr ? (*waterFactorPtr)[L] : 1.0,
+            waterFactorPtr ? (*waterFactorPtr)[G] : 1.0
         );
         interfaceFace[facei] = 1;
         YsCell[L] = (YsCell[L] < 0) ? Ys : max(YsCell[L], Ys);
@@ -218,6 +221,18 @@ void Foam::interfaceEvaporation::correct
           ? poreFactorPtr->boundaryField()[patchi].patchNeighbourField()()
           : scalarField(fc.size(), 1.0)
         );
+        const scalarField awN
+        (
+            activityPtr
+          ? activityPtr->boundaryField()[patchi].patchNeighbourField()()
+          : scalarField(fc.size(), 1.0)
+        );
+        const scalarField wfN
+        (
+            waterFactorPtr
+          ? waterFactorPtr->boundaryField()[patchi].patchNeighbourField()()
+          : scalarField(fc.size(), 1.0)
+        );
 
         forAll(fc, i)
         {
@@ -230,7 +245,9 @@ void Foam::interfaceEvaporation::correct
                 faceTransfer
                 (
                     c, -1, mSf[i], dCp[i], alpha1[c], aN[i], T[c], TN[i],
-                    YN[i], rN[i], kappa1[c], k2N[i], pAmbient, Ys, fN[i]
+                    YN[i], rN[i], kappa1[c], k2N[i], pAmbient, Ys, fN[i],
+                    activityPtr ? (*activityPtr)[c] : 1.0,
+                    waterFactorPtr ? (*waterFactorPtr)[c] : 1.0, wfN[i]
                 );
                 YsCell[c] = (YsCell[c] < 0) ? Ys : max(YsCell[c], Ys);
             }
@@ -240,7 +257,8 @@ void Foam::interfaceEvaporation::correct
                 (
                     -1, c, mSf[i], dCp[i], aN[i], alpha1[c], TN[i], T[c],
                     Yv[c], rho2[c], k1N[i], kappa2[c], pAmbient, Ys,
-                    poreFactorPtr ? (*poreFactorPtr)[c] : 1.0
+                    poreFactorPtr ? (*poreFactorPtr)[c] : 1.0, awN[i],
+                    wfN[i], waterFactorPtr ? (*waterFactorPtr)[c] : 1.0
                 );
             }
             interfaceFace.boundaryFieldRef()[patchi][i] = 1;
@@ -289,12 +307,16 @@ void Foam::interfaceEvaporation::correct
             const scalar Vl = a[celli]*V[celli];
             const scalar r = Foam::cbrt(3*Vl/(4*pi));
             const scalar Ti = T[celli];
-            const scalar Ys = evap.Ysat(Ti, pAmbient);
+            const scalar Ys = evap.Ysat
+            (
+                Ti, pAmbient, activityPtr ? (*activityPtr)[celli] : 1.0
+            );
             const scalar B = (Ys - Yv[celli])/max(1 - Ys, 1e-6);
             if (B <= 0) continue;
             scalar md =
                 4*pi*r*rho2[celli]*evap.D(Ti, pAmbient)*Foam::log(1 + B);
             if (poreFactorPtr) md *= (*poreFactorPtr)[celli];
+            if (waterFactorPtr) md *= (*waterFactorPtr)[celli];
             md = min(md, rho1[celli]*Vl/max(dt, VSMALL));
             mDot[celli] += md/V[celli];
             QL[celli] += (latentHeatActive ? md*evap.L(Ti) : 0)/V[celli];
@@ -316,7 +338,11 @@ void Foam::interfaceEvaporation::correct
             (
                 YsCell[celli] >= 0
               ? YsCell[celli]
-              : evap.Ysat(T[celli], pAmbient)
+              : evap.Ysat
+                (
+                    T[celli], pAmbient,
+                    activityPtr ? (*activityPtr)[celli] : 1.0
+                )
             );
         }
     }
@@ -412,6 +438,8 @@ void Foam::interfaceEvaporation::correct
         }
     }
 
+    if (waterFactorPtr) maskL *= waterFactorPtr->primitiveField();
+
     if (evapActive && mag(mTot) > VSMALL)
     {
         psiG.primitiveFieldRef() = smearShift(mDot0G, maskG, mTot);
@@ -439,6 +467,25 @@ void Foam::interfaceEvaporation::correct
         YsPsiG.field() = 0;
         TsPsiG.field() = 0;
     }
+    if (ventMass > 0)
+    {
+        // Boiled vapour leaves the drop where the evaporated vapour does
+        const scalar sTot = gSum(psiG.primitiveField()*V);
+        if (evapActive && sTot > VSMALL)
+        {
+            const scalarField pv(ventMass/sTot*psiG.primitiveField());
+            psiG.primitiveFieldRef() += pv;
+            YsPsiG.field() += pv;
+            TsPsiG.field() += ventT*pv;
+        }
+        else
+        {
+            WarningInFunction
+                << "no gas-side evaporation source: boiled vapour "
+                << ventMass << " kg/s not added to the gas" << endl;
+        }
+    }
+
     psiG.correctBoundaryConditions();
     psiL.correctBoundaryConditions();
 
