@@ -70,6 +70,17 @@ Description
                               // (~1e-4) in the gas; with dCrust 16 nm their
                               // drag alone stops the gas there. 0.1 is the
                               // crust-cell threshold of the suction model
+        resuspendTraces false; // solids below the crustMinSolids level are
+                              // traces, not crust: they do not filter the
+                              // solids out of liquid that flows over them,
+                              // do not count as a crust neighbour for the
+                              // lock, and go back into suspension when the
+                              // cell holds liquid again. Off: any trace is
+                              // a filter, and solids pile up behind it
+        holdCrustVolume false; // the VoF advection may not carry the volume
+                              // of immobile solids out of a cell (alpha of
+                              // a crust cell includes it): outflow is held
+                              // back so that alpha >= sCrust. Conservative
         diffusionExponent 1.5;
 
     Crust drying physics (M4, all default off; need crust true and the
@@ -184,6 +195,10 @@ class suspensionModel
     //- Cells with sCrust below this fraction of cLock cMax get no crust drag
     //  and no pore factor (0: every cell with any solids, as before)
     scalar crustMinSolids_;
+    //- Treat deposits below that level as traces that liquid picks up again
+    bool resuspendTraces_;
+    //- Keep the volume of immobile solids in its cell during VoF advection
+    bool holdCrustVolume_;
     autoPtr<volScalarField> sCrustPtr_;
 
     // Crust drying physics
@@ -210,7 +225,26 @@ class suspensionModel
     //  to the crust solids the fluid sees (nullptr: none)
     const volScalarField* extraSolidsPtr_ = nullptr;
 
+    //- Does the cell hold crust (with resuspendTraces: more than traces)
+    bool crustCell(const label celli) const
+    {
+        return
+            crust_
+         && sCrustPtr_()[celli]
+          > (resuspendTraces_ ? crustMinSolids_*cLock_*cMax_ : 0.0);
+    }
+
 public:
+
+    //- Limit the liquid flux out of crust cells to what is above their
+    //  solids volume; corrects alpha1, its face flux and the mass flux
+    void holdCrustVolume
+    (
+        volScalarField& alpha1,
+        surfaceScalarField& alphaPhi,
+        surfaceScalarField& rhoPhi,
+        const dimensionedScalar& dRho
+    ) const;
 
     suspensionModel(const fvMesh& mesh, const volScalarField& alpha1);
 

@@ -10,7 +10,7 @@ Usage: mknv.py <out> [case=101|178] [F=100] [cpr=8] [nProcs=4] [endReal=90]
                [cMax=0.64] [DB=SE] [crust=1] [diffusionExponent=1.5]
                [knudsen=0] [crustEvap=0] [radiation=0] [emissivity=0.95]
                [suction=0] [suctionSolids=carry] [boiling=0] [waterLimit=0]
-               [crustMinSolids=0]
+               [crustMinSolids=0] [resuspendTraces=0] [holdCrustVolume=0]
 
 F    : drying acceleration as in cases/dryingDrop (liquid density / F,
        liquid viscosity kept). Real time = F x simulated time. Kept by the
@@ -34,6 +34,11 @@ crustMinSolids: crust drag and pore factors only where the crust solids
        are at least this fraction of cLock cMax. 0 = every cell (as the
        cluster runs of Dec 2026); 0.1 keeps the solid traces that the
        receding surface leaves in the gas from stopping the air flow.
+resuspendTraces: deposits below that level are traces, not crust: liquid
+       picks them up again instead of losing its solids to them (needs
+       crustMinSolids > 0; without it solids pile up and lock too early).
+holdCrustVolume: the VoF advection cannot carry the volume of immobile
+       solids out of a crust cell, so the drop ends at its solids mass.
 boiling: bulk boiling of liquid above the boiling point (v0.7.1), vapour
        vented through the gas side.
 DB   : Brownian diffusivity of the solids in the real drop; SE = Stokes-
@@ -147,6 +152,8 @@ open(os.path.join(out, "constant/suspensionProperties"), "w").write(
     + ("capillarySuction true;\nsuctionSigma %g;\nsuctionScale %g;\nsuctionSolids %s;\n"
        % (sigma, F, opt.get("suctionSolids", "carry")) if crust and opt.get("suction", "0") == "1" else "")
     + ("crustMinSolids %s;\n" % opt["crustMinSolids"] if crust and "crustMinSolids" in opt else "")
+    + ("resuspendTraces true;\n" if crust and opt.get("resuspendTraces", "0") == "1" else "")
+    + ("holdCrustVolume true;\n" if crust and opt.get("holdCrustVolume", "0") == "1" else "")
     + ("waterLimit true;\n" if crust and opt.get("waterLimit", "0") == "1" else ""))
 with open(os.path.join(out, "constant/resolvedCouplingProperties"), "a") as fr:
     fr.write("unresolved false;\ncapillaryDtCoeff 1;\n")

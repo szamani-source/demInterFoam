@@ -83,6 +83,20 @@ Foam::suspensionModel::suspensionModel
     dCrust_ = dict_.getOrDefault<scalar>("dCrust", 3e-6);
     darcy_ = dict_.getOrDefault<bool>("darcy", true);
     crustMinSolids_ = dict_.getOrDefault<scalar>("crustMinSolids", 0);
+    resuspendTraces_ = dict_.getOrDefault<bool>("resuspendTraces", false);
+    holdCrustVolume_ = dict_.getOrDefault<bool>("holdCrustVolume", false);
+    if (resuspendTraces_ && (!crust_ || crustMinSolids_ <= 0))
+    {
+        FatalIOErrorInFunction(dict_)
+            << "resuspendTraces needs crust true and crustMinSolids > 0 "
+            << "(the level below which deposited solids count as traces)"
+            << exit(FatalIOError);
+    }
+    if (holdCrustVolume_ && !crust_)
+    {
+        FatalIOErrorInFunction(dict_)
+            << "holdCrustVolume needs crust true" << exit(FatalIOError);
+    }
     diffusionExponent_ = dict_.getOrDefault<scalar>("diffusionExponent", 1.5);
     knudsen_ = dict_.getOrDefault<bool>("knudsen", false);
     crustLimitedEvaporation_ =
@@ -257,7 +271,7 @@ void Foam::suspensionModel::correct
     {
         wet[celli] = (max(a[celli], a0[celli]) > alphaMin_) ? 1 : 0;
         // Crust cells: no solids in or out (filtered by the crust)
-        if (crust_ && sCrustPtr_()[celli] > 0)
+        if (crustCell(celli))
         {
             wet[celli] = 0;
         }
@@ -299,6 +313,35 @@ void Foam::suspensionModel::correct
 
     scalar sOld = gSum(a0*cS_.oldTime().primitiveField()*V);
     if (crust_) sOld += gSum(sCrustPtr_().primitiveField()*V);
+
+    // Traces of a cell that holds liquid again go back into suspension
+    // (volume per cell volume and step; at most 0.1 is added to c)
+    autoPtr<volScalarField::Internal> releasePtr;
+    if (resuspendTraces_)
+    {
+        releasePtr.reset
+        (
+            new volScalarField::Internal
+            (
+                IOobject("traceRelease", mesh_.time().timeName(), mesh_),
+                mesh_, dimensionedScalar(dimless/dimTime, Zero)
+            )
+        );
+        scalarField& sC = sCrustPtr_().primitiveFieldRef();
+        const scalar dt = mesh_.time().deltaTValue();
+        forAll(sC, celli)
+        {
+            if
+            (
+                sC[celli] > 0 && !crustCell(celli)
+             && a[celli] >= max(10*sC[celli], alphaMin_)
+            )
+            {
+                releasePtr()[celli] = sC[celli]/dt;
+                sC[celli] = 0;
+            }
+        }
+    }
 
     const surfaceScalarField phiL("phiLS", alphaPhi*wetf);
     const vector u0dir = u0_;
@@ -374,6 +417,10 @@ void Foam::suspensionModel::correct
           + fvm::div(phiS, cS_, "div(phiSettle,cS)")
           - fvm::laplacian(Df, cS_, "laplacian(Df,cS)")
         );
+        if (releasePtr)
+        {
+            cEqn -= releasePtr();
+        }
         cEqn.solve();
     }
     // Crust: lock packed cells at the surface or next to the crust, and
@@ -391,7 +438,7 @@ void Foam::suspensionModel::correct
         forAll(dryOrCrust, celli)
         {
             dryOrCrust[celli] =
-                (a[celli] < 0.5 || sC[celli] > 0) ? 1 : 0;
+                (a[celli] < 0.5 || crustCell(celli)) ? 1 : 0;
         }
         dryOrCrust.correctBoundaryConditions();
         boolList touches(mesh_.nCells(), false);
@@ -415,14 +462,14 @@ void Foam::suspensionModel::correct
         }
         forAll(cS_, celli)
         {
-            if (sC[celli] > 0) continue;
+            if (crustCell(celli)) continue;
             if
             (
                 a[celli] >= 0.5 && cS_[celli] >= cLock_*cMax_
              && touches[celli]
             )
             {
-                sC[celli] = a[celli]*cS_[celli];
+                sC[celli] += a[celli]*cS_[celli];
                 cS_[celli] = 0;
                 ++nLocked;
             }
@@ -553,7 +600,7 @@ Foam::tmp<Foam::scalarField> Foam::suspensionModel::residualFraction
     scalarField& r = tr.ref();
     forAll(r, celli)
     {
-        if (crust_ && sCrustPtr_()[celli] > 0)
+        if (crustCell(celli))
         {
             // crust: its solids volume (water limit), else nothing
             if (waterLimit_)
@@ -576,7 +623,7 @@ void Foam::suspensionModel::concentrate
     const scalar a1
 )
 {
-    if (crust_ && sCrustPtr_()[celli] > 0) return;
+    if (crustCell(celli)) return;
     if (a1 > SMALL)
     {
         cS_[celli] = min(cS_[celli]*a0/a1, cMax_);
@@ -1044,6 +1091,12 @@ void Foam::suspensionModel::updateWaterFactor(const volScalarField& alpha1)
         wf[celli] = f;
         if (f <= 0 && cS_[celli] > 0 && ai > alphaMin_)
         {
+            // a dried film with less than a crust's solids stays mobile, or
+            // films at a moving surface would add up to a false crust
+            if (resuspendTraces_ && solids <= crustMinSolids_*cLock_*cMax_)
+            {
+                continue;
+            }
             // dried suspension cell: its solids stay where they are
             sC[celli] += ai*cS_[celli];
             cS_[celli] = 0;
@@ -1055,4 +1108,118 @@ void Foam::suspensionModel::updateWaterFactor(const volScalarField& alpha1)
     wf.correctBoundaryConditions();
     reduce(nDried, sumOp<label>());
     if (nDried) Info<< "suspension: " << nDried << " cells dried" << endl;
+}
+
+
+void Foam::suspensionModel::holdCrustVolume
+(
+    volScalarField& alpha1,
+    surfaceScalarField& alphaPhi,
+    surfaceScalarField& rhoPhi,
+    const dimensionedScalar& dRho
+) const
+{
+    if (!holdCrustVolume_) return;
+
+    const scalar dt = mesh_.time().deltaTValue();
+    const scalarField& V = mesh_.V();
+    const scalarField& sC = sCrustPtr_().primitiveField();
+    const scalarField& a0 = alpha1.oldTime().primitiveField();
+    scalarField& a = alpha1.primitiveFieldRef();
+    const labelUList& own = mesh_.owner();
+    const labelUList& nei = mesh_.neighbour();
+
+    // Lowest liquid fraction of each cell: the solids volume of a cell with
+    // immobile solids (never above what it held before the step), and for
+    // the others no undershoot beyond that of the advection itself
+    scalarField floorA(a.size());
+    forAll(a, celli)
+    {
+        floorA[celli] =
+            crustCell(celli)
+          ? min(sC[celli], max(a0[celli], 0.0))
+          : min(a[celli], 0.0);
+    }
+
+    scalar kept = 0;
+    for (label pass = 0; pass < 10; ++pass)
+    {
+        scalarField out(a.size(), Zero);
+        forAll(own, facei)
+        {
+            const scalar F = alphaPhi[facei];
+            out[F > 0 ? own[facei] : nei[facei]] += mag(F);
+        }
+        forAll(alphaPhi.boundaryField(), patchi)
+        {
+            const fvsPatchScalarField& pF = alphaPhi.boundaryField()[patchi];
+            const labelUList& fc = mesh_.boundary()[patchi].faceCells();
+            forAll(pF, i) out[fc[i]] += max(pF[i], 0.0);
+        }
+
+        // Share of the outflow that each cell holds back
+        volScalarField hold
+        (
+            IOobject("crustHold", mesh_.time().timeName(), mesh_),
+            mesh_, dimensionedScalar(dimless, Zero), cPatchTypes(alpha1)
+        );
+        scalar need = 0;
+        forAll(a, celli)
+        {
+            const scalar lack = floorA[celli] - a[celli];
+            if (lack > 1e-12 && out[celli] > VSMALL)
+            {
+                hold[celli] = min(lack*V[celli]/(dt*out[celli]), 1.0);
+                need += hold[celli]*out[celli]*dt;
+            }
+        }
+        reduce(need, sumOp<scalar>());
+        if (need <= 0) break;
+        kept += need;
+        hold.correctBoundaryConditions();
+
+        // Held-back flux: donor and receiver see the same change
+        forAll(own, facei)
+        {
+            const scalar F = alphaPhi[facei];
+            const scalar dF = -F*hold[F > 0 ? own[facei] : nei[facei]];
+            if (dF == 0) continue;
+            alphaPhi[facei] += dF;
+            rhoPhi[facei] += dRho.value()*dF;
+            a[own[facei]] -= dF*dt/V[own[facei]];
+            a[nei[facei]] += dF*dt/V[nei[facei]];
+        }
+        forAll(alphaPhi.boundaryField(), patchi)
+        {
+            fvsPatchScalarField& pF = alphaPhi.boundaryFieldRef()[patchi];
+            fvsPatchScalarField& pR = rhoPhi.boundaryFieldRef()[patchi];
+            const fvPatchScalarField& ph = hold.boundaryField()[patchi];
+            const labelUList& fc = mesh_.boundary()[patchi].faceCells();
+            const scalarField hi(ph.patchInternalField());
+            const scalarField hn
+            (
+                ph.coupled()
+              ? ph.patchNeighbourField()()
+              : scalarField(fc.size(), Zero)
+            );
+            forAll(pF, i)
+            {
+                const scalar dF = -pF[i]*(pF[i] > 0 ? hi[i] : hn[i]);
+                if (dF == 0) continue;
+                pF[i] += dF;
+                pR[i] += dRho.value()*dF;
+                a[fc[i]] -= dF*dt/V[fc[i]];
+            }
+        }
+    }
+    alpha1.correctBoundaryConditions();
+
+    scalar lack = 0;
+    forAll(a, celli)
+    {
+        if (sC[celli] > 0) lack += max(sC[celli] - a[celli], 0.0)*V[celli];
+    }
+    reduce(lack, sumOp<scalar>());
+    Info<< "suspension: crust held back " << kept
+        << ", crust solids not covered by alpha " << lack << endl;
 }
