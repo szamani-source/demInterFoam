@@ -82,6 +82,7 @@ Foam::suspensionModel::suspensionModel
     cLock_ = dict_.getOrDefault<scalar>("cLock", 0.95);
     dCrust_ = dict_.getOrDefault<scalar>("dCrust", 3e-6);
     darcy_ = dict_.getOrDefault<bool>("darcy", true);
+    crustMinSolids_ = dict_.getOrDefault<scalar>("crustMinSolids", 0);
     diffusionExponent_ = dict_.getOrDefault<scalar>("diffusionExponent", 1.5);
     knudsen_ = dict_.getOrDefault<bool>("knudsen", false);
     crustLimitedEvaporation_ =
@@ -487,6 +488,7 @@ Foam::suspensionModel::divExtraStress(volVectorField& U) const
         const volScalarField& mu = mesh_.lookupObject<volScalarField>("mu");
         const tmp<volScalarField> tsC(crustSolids());
         const volScalarField& sC = tsC();
+        const scalar sMin = crustMinSolids_*cLock_*cMax_;
         volScalarField::Internal beta
         (
             IOobject("crustDrag", mesh_.time().timeName(), mesh_),
@@ -494,6 +496,8 @@ Foam::suspensionModel::divExtraStress(volVectorField& U) const
         );
         forAll(beta, celli)
         {
+            // Traces left by the receding surface are not a porous matrix
+            if (sC[celli] < sMin) continue;
             const scalar s = min(max(sC[celli], 0.0), 0.9);
             beta[celli] =
                 180*mu[celli]*sqr(s)/(sqr(dCrust_)*pow3(1 - s));
@@ -518,9 +522,11 @@ void Foam::suspensionModel::updatePoreFactors
     const volScalarField& sC = tsC();
     volScalarField& fK = knudsenFactorPtr_.ref();
     volScalarField& fP = poreFactorPtr_.ref();
+    const scalar sMin = crustMinSolids_*cLock_*cMax_;
     forAll(fK, celli)
     {
-        const scalar s = min(max(sC[celli], 0.0), 0.99);
+        const scalar s =
+            sC[celli] < sMin ? 0.0 : min(max(sC[celli], 0.0), 0.99);
         scalar k = 1;
         if (knudsen_ && s > SMALL)
         {
