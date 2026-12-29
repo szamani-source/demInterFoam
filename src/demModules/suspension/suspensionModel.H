@@ -64,6 +64,12 @@ Description
         cLock       0.95;     // fraction of cMax
         dCrust      3e-6;     // particle diameter for the drag
         darcy       true;
+        crustMinSolids 0;     // drag and pore factors only where sCrust is
+                              // at least this x cLock cMax (0: everywhere).
+                              // The receding surface leaves traces of solids
+                              // (~1e-4) in the gas; with dCrust 16 nm their
+                              // drag alone stops the gas there. 0.1 is the
+                              // crust-cell threshold of the suction model
         diffusionExponent 1.5;
 
     Crust drying physics (M4, all default off; need crust true and the
@@ -175,6 +181,9 @@ class suspensionModel
     bool crust_;
     scalar cLock_, dCrust_, diffusionExponent_;
     bool darcy_;
+    //- Cells with sCrust below this fraction of cLock cMax get no crust drag
+    //  and no pore factor (0: every cell with any solids, as before)
+    scalar crustMinSolids_;
     autoPtr<volScalarField> sCrustPtr_;
 
     // Crust drying physics
