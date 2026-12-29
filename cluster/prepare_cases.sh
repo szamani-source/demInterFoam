@@ -2,7 +2,7 @@
 # Make the ready-to-run cases for the cluster package (run in the development container, with
 # python3 + numpy and an OpenFOAM v2606 environment that has the demInterFoam solver).
 # The cluster then needs no Python: each case ships with its mesh and initial fields.
-#   cluster/prepare_cases.sh <out-dir> [smoke|v072]   (v072: only the cases of the v0.7.2 update kit)
+#   cluster/prepare_cases.sh <out-dir> [smoke|v072|v073]   (v072, v073: only the cases of that update kit)
 # Writes <out-dir>/<case>/ for every case below and <out-dir>/list.txt.
 set -eo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -138,6 +138,20 @@ if [ "$ONLY" = v072 ]; then
     make_sb
     { echo "# update kit v0.7.2 (capillary suction + bulk boiling + water limit), solver: ./install.sh solver"
       echo "$SB_LIST"; } > "$OUT/list_v0.7.2.txt"
+    exit 0
+fi
+
+# Rerun of the two 12 cells/R drops with the corrections found from the December 2026 runs: no drag from solid
+# traces in the gas, traces go back into suspension, crust solids keep their volume (docs/clusterRuns/README.md)
+if [ "$ONLY" = v073 ]; then
+    FIX="$CRUST suction=1 boiling=1 waterLimit=1 crustMinSolids=0.1 resuspendTraces=1 holdCrustVolume=1"
+    make_nv nv101fix_cpr12 case=101 F=100 cpr=12 nProcs=16 endReal=150 $FIX; stage_gel nv101fix_cpr12
+    make_nv nv178fix_cpr12 case=178 F=100 cpr=12 nProcs=16 endReal=70  $FIX; stage_gel nv178fix_cpr12
+    cat > "$OUT/list_v0.7.3.txt" <<'EOF'
+# update kit v0.7.3 (corrected Nesic-Vodnik drops), solver: ./install.sh solver
+nv101fix_cpr12   16    demInterFoam     170     Nesic-Vodnik 101 C, 12 cells/R, all crust options + trace and crust-volume corrections, 0-150 s real
+nv178fix_cpr12   16    demInterFoam      85     Nesic-Vodnik 178 C, 12 cells/R, all crust options + trace and crust-volume corrections, 0-70 s real
+EOF
     exit 0
 fi
 

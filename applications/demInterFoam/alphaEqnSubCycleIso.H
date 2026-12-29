@@ -98,6 +98,15 @@
 
     #include "rhofs.H"
     rhoPhi = advector.getRhoPhi(rho1f, rho2f);
+    if (suspPtr)
+    {
+        // Immobile crust solids keep their volume (option holdCrustVolume)
+        suspPtr->holdCrustVolume
+        (
+            alpha1, const_cast<surfaceScalarField&>(advector.alphaPhi()),
+            rhoPhi, rho1f - rho2f
+        );
+    }
 
     alpha2 = 1.0 - alpha1;
     rho == alpha1*rho1 + alpha2*rho2;
